@@ -1,0 +1,219 @@
+import AppKit
+import Combine
+import DesktabCore
+import os
+import SwiftUI
+
+let log = Logger(subsystem: "dev.tanner.desktab", category: "app")
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem!
+    private let grantItem = NSMenuItem(title: "Grant Accessibility…", action: #selector(grantAccessibility), keyEquivalent: "")
+    private let grantSeparator = NSMenuItem.separator()
+    private let toggleItem = NSMenuItem(title: "Desktab Active", action: #selector(toggleEnabled), keyEquivalent: "")
+
+    private let settings = Settings()
+    private let diagnostics = Diagnostics()
+    private let windows = WindowController()
+    private let feedback = Feedback()
+    private let tabBar = TabBarController()
+    private let multitouchWatcher = MultitouchDeviceWatcher()
+
+    private var controller: DesktabController?
+    private var tap: EventTapService?
+    private var settingsWindow: NSWindow?
+    private var cancellables: Set<AnyCancellable> = []
+    private var servicesStarted = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.image = MenuBarIcon.glyph()
+
+        let menu = NSMenu()
+        menu.addItem(grantItem)
+        menu.addItem(grantSeparator)
+        menu.addItem(toggleItem)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit Desktab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
+        statusItem.menu = menu
+
+        updateMenuState()
+
+        if PermissionsOnboarding.isTrusted(prompt: true) {
+            trusted()
+        } else {
+            setWarning(true)
+            PermissionsOnboarding.waitUntilTrusted { [weak self] in self?.trusted() }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        multitouchWatcher.stop()
+        controller?.quit()
+        tabBar.hideAll()
+        windows.restoreEnhancedUI()
+    }
+
+    // MARK: - Startup
+
+    private func trusted() {
+        setWarning(false)
+        startServices()
+    }
+
+    private func startServices() {
+        guard !servicesStarted else { return }
+        servicesStarted = true
+
+        windows.restoreEnhancedUIAfterCrash()
+
+        let ctrl = DesktabController(windows: windows, barPosition: { [settings] in settings.barPosition }, feedback: feedback)
+        controller = ctrl
+
+        let eventTap = EventTapService()
+        tap = eventTap
+
+        ctrl.onKeyTarget = { [weak eventTap] inDesktab in
+            eventTap?.setKeyTarget(inDesktab)
+        }
+        ctrl.onBarUpdate = { [weak tabBar] displays in
+            tabBar?.update(displays: displays)
+        }
+        ctrl.onSwipeBegan = { [weak tabBar] in
+            tabBar?.hidePreview()
+        }
+
+        tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
+            _ = ctrl?.select(windowID: windowID, onDisplay: displayID)
+        }
+        tabBar.onCloseWindow = { [weak ctrl] windowID, displayID in
+            _ = ctrl?.closeWindow(windowID: windowID, onDisplay: displayID)
+        }
+        tabBar.onReorderWindow = { [weak ctrl] windowID, destination, displayID in
+            _ = ctrl?.move(windowID: windowID, toIndex: destination, onDisplay: displayID)
+        }
+        tabBar.onKeyAction = { [weak ctrl] action, displayID in
+            _ = ctrl?.handleBarKey(action, onDisplay: displayID)
+        }
+        tabBar.titleLookup = { [weak ctrl] windowID in
+            ctrl?.windowTitle(for: windowID)
+        }
+
+        eventTap.onToggle = { [weak self] in
+            self?.toggleEnabled()
+        }
+        eventTap.onTabHotkey = { [weak ctrl] action in
+            guard let ctrl else { return }
+            if let focused = AppDelegate.focusedWindow(), ctrl.perform(action, on: focused) { return }
+            _ = ctrl.performOnActiveDisplay(action)
+        }
+        eventTap.onMouseUp = { [weak ctrl] in
+            ctrl?.mouseUp()
+        }
+        eventTap.onSwipe = { [weak ctrl] event, point in
+            ctrl?.swipe(event, at: point)
+        }
+
+        let tapStarted = eventTap.start()
+        diagnostics.update(eventTapRunning: tapStarted)
+
+        multitouchWatcher.onChange = { [weak eventTap] in
+            eventTap?.restartTouches()
+        }
+        multitouchWatcher.start()
+
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak ctrl] _ in
+            MainActor.assumeIsolated { ctrl?.displaysChanged() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                          object: nil, queue: .main) { [weak eventTap] _ in
+            MainActor.assumeIsolated { eventTap?.restartTouches() }
+        }
+
+        settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.applySettings() }
+            .store(in: &cancellables)
+
+        applySettings()
+    }
+
+    private func applySettings() {
+        feedback.hapticsEnabled = settings.haptics
+        tabBar.accentColor = settings.highlightColor.nsColor
+        statusItem.isVisible = settings.showMenuBarIcon || !PermissionsOnboarding.isTrusted(prompt: false)
+        tap?.update(settings.tapSettings)
+        controller?.setOn(settings.enabled)
+        controller?.settingsChanged()
+        updateMenuState()
+    }
+
+    private func updateMenuState() {
+        toggleItem.state = settings.enabled ? .on : .off
+        if let s = settings.toggleShortcut {
+            toggleItem.keyEquivalent = s.menuKey
+            toggleItem.keyEquivalentModifierMask = s.menuModifiers
+        } else {
+            toggleItem.keyEquivalent = ""
+            toggleItem.keyEquivalentModifierMask = []
+        }
+    }
+
+    private func setWarning(_ missing: Bool) {
+        grantItem.isHidden = !missing
+        grantSeparator.isHidden = !missing
+        statusItem.isVisible = settings.showMenuBarIcon || missing
+        statusItem.button?.contentTintColor = missing ? .systemOrange : nil
+        diagnostics.run()
+    }
+
+    // MARK: - Menu actions
+
+    @objc private func grantAccessibility() {
+        PermissionsOnboarding.openSettings()
+    }
+
+    @objc private func toggleEnabled() {
+        settings.enabled.toggle()
+    }
+
+    @objc private func openSettings() {
+        if let window = settingsWindow {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let host = NSHostingController(rootView: SettingsView(settings: settings, diagnostics: diagnostics))
+        let window = NSWindow(contentViewController: host)
+        window.title = "Desktab Settings"
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        settingsWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - Helpers
+
+    static func focusedWindow() -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        var ref: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &ref)
+        if result == .success, let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
+            return AX.element(ref as! AXUIElement, kAXFocusedWindowAttribute)
+        }
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        return AX.element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
+    }
+}

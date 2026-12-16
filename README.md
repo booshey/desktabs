@@ -1,0 +1,37 @@
+# Desktab
+
+Your desktop, tabbed like a browser.
+
+Desktab wraps every open window on your macOS desktop inside a padded Liquid Glass parent frame with a floating pill tab bar at the top or bottom—giving your entire workspace a single, focused browser-tabs experience.
+
+## Features
+
+- **Liquid Glass parent frame** — Wraps open windows inside a unified glass container (native `NSGlassEffectView` on macOS 26+, translucent fallback on macOS 14–25) that blurs stacked background windows behind narrower apps.
+- **Floating pill tabs** — Firefox-inspired floating tabs that adapt cleanly to Light and Dark Mode, showing app icons, app names, browser profiles (Chrome, Edge, Brave, Safari, Firefox, Arc, etc.), and custom Chrome window names.
+- **Live hover previews** — Hover over any tab to see a live `ScreenCaptureKit` preview card with the full window title.
+- **Drag to reorder & close to quit** — Drag tabs left or right to rearrange them; click `×` to close a window or quit single-window apps (including bundled helper processes).
+- **Fast keyboard & trackpad switching**:
+  - `⌃←` / `⌃→` switches window tabs instead of switching macOS Spaces while Desktab is active
+  - `super + ← / →` switches tabs, `super + ⇧ + ← / →` reorders or moves across displays, `super + 1–9` jumps to a tab (`9` = last tab)
+  - 3- or 4-finger horizontal trackpad swipe switches tabs without triggering macOS desktop switching
+  - Click the tab bar background to navigate tabs directly with plain `←` / `→`, `1–9`, `Return`, and `Esc`
+- **Non-destructive** — Turning Desktab off or quitting restores every wrapped window back to its original frame.
+
+## Building & Running
+
+Requires macOS 14+ and Swift 6 (Command Line Tools or Xcode).
+
+```bash
+# Run core unit checks
+swift run DesktabCoreChecks
+
+# Build & sign Desktab.app into build/Desktab.app
+./scripts/make-dev-cert.sh   # one-time self-signed cert so Accessibility survives rebuilds
+./scripts/bundle.sh
+open build/Desktab.app
+```
+
+## Permissions
+
+- **Accessibility** (required) — Used to observe, arrange, focus, and switch windows and intercept Desktab shortcuts.
+- **Screen Recording** (optional) — Used solely on demand to render live hover preview cards.

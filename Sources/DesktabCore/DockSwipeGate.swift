@@ -1,0 +1,32 @@
+import Foundation
+
+/// Decides which Dock-swipe events (type 30) to drop so a Desktab swipe does not also switch desktops: every event
+/// of a horizontal Dock swipe whose began arrived while Desktab's swipe finger count was down, through its ended or
+/// cancelled phase.
+public struct DockSwipeGate: Sendable {
+    public static let phaseBegan: Int64 = 1, phaseEnded: Int64 = 4, phaseCancelled: Int64 = 8
+    public static let swallowTimeout: TimeInterval = 3
+
+    private var swallowing = false
+    private var last: TimeInterval = 0
+
+    public init() {}
+
+    public mutating func shouldDrop(isDockSwipe: Bool, horizontal: Bool, phase: Int64, armed: Bool,
+                                    now: TimeInterval) -> Bool {
+        guard isDockSwipe else { return false }
+        if swallowing, now - last > Self.swallowTimeout || phase == Self.phaseBegan { swallowing = false }
+        if swallowing {
+            last = now
+            if phase == Self.phaseEnded || phase == Self.phaseCancelled { swallowing = false }
+            return true
+        }
+        guard phase == Self.phaseBegan, horizontal, armed else { return false }
+        swallowing = true
+        last = now
+        return true
+    }
+
+    /// The tap was turned off (swipe off): forget any in-flight gesture.
+    public mutating func tapDisabledByUser() { swallowing = false }
+}
