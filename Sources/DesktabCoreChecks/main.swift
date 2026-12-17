@@ -1,6 +1,9 @@
 import Foundation
 
 runDesktabLayoutChecks()
+runPinnedSplitChecks()
+runSplitFitChecks()
+runCommandShortcutChecks()
 runBrowserLabelChecks()
 runDisplaysChecks()
 runSwipeTrackerChecks()

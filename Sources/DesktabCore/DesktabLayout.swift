@@ -53,6 +53,24 @@ public struct SplitPair: Equatable, Sendable {
     }
 }
 
+/// Everything a shortcut, button, menu, divider, or picker can ask a display's split view to do.
+public enum SplitCommand: Equatable, Sendable {
+    case toggle
+    case unsplit
+    case swapPanes
+    case resetRatio
+    /// Keyboard resize by one step.
+    case nudge(TabSide)
+    /// Divider drag. `finished` is true on mouse-up.
+    case drag(ratio: CGFloat, finished: Bool)
+    /// Puts `windowID` on the left and offers a picker for the right pane.
+    case pickPartner(windowID: UInt32)
+    case completePick(windowID: UInt32)
+    case cancelPick
+    /// Pairs `windowID` with the active tab, placing `windowID` on `side`.
+    case pair(windowID: UInt32, side: SplitPane)
+}
+
 /// Computed frames for a side-by-side split inside `contentFrame`.
 public struct SplitPaneGeometry: Equatable, Sendable {
     public let leftFrame: CGRect
@@ -151,6 +169,7 @@ public struct TabStrip: Equatable, Sendable {
         } else {
             activeIndex = at
         }
+        reuniteSplit()
     }
 
     @discardableResult
@@ -174,16 +193,11 @@ public struct TabStrip: Equatable, Sendable {
         guard let from = index(of: id) else { return false }
         let active = activeID
         let item = items.remove(at: from)
-        if pinnedIDs.remove(id) != nil {
-            let dest = pinnedCount
-            items.insert(item, at: min(dest, items.count))
-        } else {
-            let dest = pinnedCount
-            pinnedIDs.insert(id)
-            items.insert(item, at: min(dest, items.count))
-        }
+        let dest = pinnedCount
+        if pinnedIDs.remove(id) == nil { pinnedIDs.insert(id) }
+        items.insert(item, at: dest)
         activeIndex = active.flatMap(index(of:))
-        reconcileSplitAdjacency()
+        reuniteSplit()
         return true
     }
 
@@ -224,6 +238,8 @@ public struct TabStrip: Equatable, Sendable {
         guard isPinned(id) == isPinned(otherID) else { return false }
         if let s = split, !s.contains(id), s.contains(otherID),
            let li = index(of: s.leftID), let ri = index(of: s.rightID) {
+            // A pair straddling the pinned boundary can't be jumped without leaving this tab's section.
+            guard isPinned(s.leftID) == isPinned(s.rightID) else { return false }
             // Jump the non-split tab across the entire split pair so the pair stays intact.
             let active = activeID
             let item = items.remove(at: i)
@@ -239,7 +255,7 @@ public struct TabStrip: Equatable, Sendable {
                 s.swap()
                 split = s
             } else {
-                reconcileSplitAdjacency()
+                dissolveSplitIfSeparated()
             }
         }
         return true
@@ -263,37 +279,21 @@ public struct TabStrip: Equatable, Sendable {
         let clampedTo = min(max(to, zoneMin), min(zoneMax, items.count))
         items.insert(item, at: clampedTo)
         activeIndex = active.flatMap(index(of:))
-        reconcileSplitAdjacency()
-        return clampedTo != from
+        if split?.contains(id) == true {
+            dissolveSplitIfSeparated()
+        } else {
+            reuniteSplit()
+        }
+        return index(of: id) != from
     }
 
-    /// Pairs two distinct tabs in this strip into a side-by-side split view, placing `right` directly after `left`.
+    /// Pairs two distinct tabs in this strip into a side-by-side split view and moves them next to each other.
     @discardableResult
     public mutating func setSplit(left: UInt32, right: UInt32, ratio: CGFloat = SplitPair.defaultRatio) -> Bool {
-        guard left != right, index(of: left) != nil, let rightIndex = index(of: right) else { return false }
-        let active = activeID
-        let rightItem = items.remove(at: rightIndex)
-        let leftIndex = index(of: left)!
-        items.insert(rightItem, at: leftIndex + 1)
-        activeIndex = active.flatMap(index(of:))
+        guard left != right, index(of: left) != nil, index(of: right) != nil else { return false }
         split = SplitPair(leftID: left, rightID: right, ratio: ratio)
+        reuniteSplit()
         return true
-    }
-
-    /// Toggles split view for the active tab: unsplits if active is split, otherwise splits with its right (or left) neighbour.
-    @discardableResult
-    public mutating func toggleSplitWithAdjacent(ratio: CGFloat = SplitPair.defaultRatio) -> Bool {
-        if activeSplit != nil {
-            split = nil
-            return true
-        }
-        guard items.count >= 2, let a = activeIndex else { return false }
-        if a + 1 < items.count {
-            return setSplit(left: items[a].id, right: items[a + 1].id, ratio: ratio)
-        } else if a > 0 {
-            return setSplit(left: items[a - 1].id, right: items[a].id, ratio: ratio)
-        }
-        return false
     }
 
     @discardableResult
@@ -307,7 +307,7 @@ public struct TabStrip: Equatable, Sendable {
     public mutating func swapSplitPanes() -> Bool {
         guard var s = split, let li = index(of: s.leftID), let ri = index(of: s.rightID) else { return false }
         let active = activeID
-        items.swapAt(li, ri)
+        if isPinned(s.leftID) == isPinned(s.rightID) { items.swapAt(li, ri) }
         activeIndex = active.flatMap(index(of:))
         s.swap()
         split = s
@@ -330,18 +330,34 @@ public struct TabStrip: Equatable, Sendable {
         return setSplitRatio(s.ratio + delta)
     }
 
-    private mutating func reconcileSplitAdjacency() {
-        guard var s = split, let li = index(of: s.leftID), let ri = index(of: s.rightID) else {
+    /// Moves the split pair back together after an edit to some other tab or to a pin.
+    /// Tabs in the same pin section sit left pane first. When only one is pinned, the pair straddles the
+    /// pinned boundary, so tab order can differ from pane order and neither window has to change sides.
+    private mutating func reuniteSplit() {
+        guard let s = split else { return }
+        guard let leftIndex = index(of: s.leftID), index(of: s.rightID) != nil else {
             split = nil
             return
         }
-        if li + 1 == ri {
+        let active = activeID
+        let straddles = isPinned(s.leftID) != isPinned(s.rightID)
+        let firstID = straddles && isPinned(s.rightID) ? s.rightID : s.leftID
+        let secondID = firstID == s.leftID ? s.rightID : s.leftID
+        let beforeLeft = items[..<leftIndex].filter { !s.contains($0.id) }.count
+        items.removeAll { s.contains($0.id) }
+        items.insert(contentsOf: [TabItem(id: firstID), TabItem(id: secondID)], at: straddles ? pinnedCount : beforeLeft)
+        activeIndex = active.flatMap(index(of:))
+    }
+
+    /// Ends the split when the user moved one of its own tabs away from the other.
+    private mutating func dissolveSplitIfSeparated() {
+        guard var s = split, let li = index(of: s.leftID), let ri = index(of: s.rightID), abs(li - ri) == 1 else {
+            split = nil
             return
-        } else if ri + 1 == li {
+        }
+        if ri < li, isPinned(s.leftID) == isPinned(s.rightID) {
             s.swap()
             split = s
-        } else {
-            split = nil
         }
     }
 
@@ -469,15 +485,15 @@ public enum TabBarLayout {
         }
     }
 
-    /// Computes floating pill tab frames inside `barFrame`, reserving `trailingAccessoryWidth` along the primary axis
+    /// Computes floating pill tab frames inside `barFrame`, reserving `trailingAccessoryLength` along the primary axis
     /// (width on the right for horizontal bars, height at the bottom for vertical sidebars).
     /// In horizontal mode, pinned tabs take a compact fixed `pinnedTabWidth`; in vertical mode, all tabs stack full-width.
     public static func compute(ids: [UInt32], in barFrame: CGRect,
                                position: TabBarPosition,
-                               trailingAccessoryWidth: CGFloat = 0,
+                               trailingAccessoryLength: CGFloat = 0,
                                pinnedIDs: Set<UInt32> = []) -> TabBarComputedLayout {
         if position.isVertical {
-            let scrollViewportHeight = max(verticalTabHeight, barFrame.height - trailingAccessoryWidth)
+            let scrollViewportHeight = max(verticalTabHeight, barFrame.height - trailingAccessoryLength)
             guard !ids.isEmpty else {
                 return TabBarComputedLayout(panelFrame: barFrame, contentWidth: barFrame.width,
                                             contentHeight: scrollViewportHeight, scrolls: false, tabFrames: [])
@@ -499,7 +515,7 @@ public enum TabBarLayout {
                                         contentHeight: contentHeight, scrolls: scrolls, tabFrames: frames)
         }
 
-        let scrollViewportWidth = max(minTabWidth, barFrame.width - trailingAccessoryWidth)
+        let scrollViewportWidth = max(minTabWidth, barFrame.width - trailingAccessoryLength)
         guard !ids.isEmpty else {
             return TabBarComputedLayout(panelFrame: barFrame, contentWidth: scrollViewportWidth,
                                         contentHeight: barFrame.height, scrolls: false, tabFrames: [])
@@ -597,9 +613,9 @@ public enum TabBarLayout {
     }
 
     /// Reports whether horizontally scrollable tabs extend past the leading and/or trailing viewport edges.
-    public static func overflowEdges(scrollOffset: CGFloat, contentWidth: CGFloat,
-                                     viewportWidth: CGFloat, tolerance: CGFloat = 1) -> TabBarOverflowEdges {
-        let maxOffset = max(0, contentWidth - viewportWidth)
+    public static func overflowEdges(scrollOffset: CGFloat, contentLength: CGFloat,
+                                     viewportLength: CGFloat, tolerance: CGFloat = 1) -> TabBarOverflowEdges {
+        let maxOffset = max(0, contentLength - viewportLength)
         guard maxOffset > tolerance else {
             return TabBarOverflowEdges(leading: false, trailing: false)
         }
@@ -649,12 +665,30 @@ public enum TabBarLayout {
         return minR <= maxR ? min(max(snapped, minR), maxR) : 0.5
     }
 
-    /// Destination index in `restingFrames` when dragging `draggingID` so its horizontal center is `midX`.
-    public static func dropIndex(forMidX midX: CGFloat, restingFrames: [TabItemFrame],
-                                 draggingID: UInt32, split: SplitPair? = nil,
-                                 pinnedIDs: Set<UInt32> = []) -> Int? {
-        dropIndex(forMid: midX, isVertical: false, restingFrames: restingFrames,
-                  draggingID: draggingID, split: split, pinnedIDs: pinnedIDs)
+    /// Ratio that gives a window wider than its pane enough room to stop covering its partner.
+    /// Nil when both windows already fit, or when neither does and no ratio can help.
+    public static func splitRatio(fittingLeftWidth leftWidth: CGFloat, rightWidth: CGFloat,
+                                  in contentFrame: CGRect, ratio: CGFloat, gap: CGFloat = splitGap,
+                                  tolerance: CGFloat = 8) -> CGFloat? {
+        let usableWidth = contentFrame.width - gap
+        guard usableWidth > 0 else { return nil }
+        let panes = splitPanes(in: contentFrame, ratio: ratio, gap: gap)
+        let leftOverflows = leftWidth > panes.leftFrame.width + tolerance
+        let rightOverflows = rightWidth > panes.rightFrame.width + tolerance
+        guard leftOverflows != rightOverflows else { return nil }
+        let wanted = leftOverflows ? leftWidth / usableWidth : 1 - rightWidth / usableWidth
+        let fitted = splitPanes(in: contentFrame, ratio: wanted, gap: gap).effectiveRatio
+        return abs(fitted - panes.effectiveRatio) > 0.0001 ? fitted : nil
+    }
+
+    /// Centers the split-launch app picker over the empty `pane`, near its top, clamped inside `visibleFrame`.
+    public static func paneCardFrame(pane: CGRect, cardSize: CGSize, visibleFrame: CGRect,
+                                     margin: CGFloat = 12) -> CGRect {
+        let maxX = max(visibleFrame.minX + margin, visibleFrame.maxX - margin - cardSize.width)
+        let maxY = max(visibleFrame.minY + margin, visibleFrame.maxY - margin - cardSize.height)
+        let x = min(max(pane.midX - cardSize.width / 2, visibleFrame.minX + margin), maxX)
+        let y = min(max(pane.minY + pane.height * 0.16, visibleFrame.minY + margin), maxY)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: cardSize.width, height: cardSize.height)
     }
 
     /// Destination index in `restingFrames` when dragging `draggingID` along the primary axis (`midX` or `midY`).
@@ -676,12 +710,18 @@ public enum TabBarLayout {
         }
         if let split, !split.contains(draggingID),
            let li = others.firstIndex(where: { $0.id == split.leftID }),
-           let ri = others.firstIndex(where: { $0.id == split.rightID }),
-           li + 1 == ri, raw == ri {
-            let groupMid = isVertical
-                ? (others[li].frame.minY + others[ri].frame.maxY) / 2
-                : (others[li].frame.minX + others[ri].frame.maxX) / 2
-            return mid <= groupMid ? li : ri + 1
+           let ri = others.firstIndex(where: { $0.id == split.rightID }) {
+            let lo = min(li, ri), hi = max(li, ri)
+            if lo + 1 == hi, raw == hi {
+                // A pair straddling the pinned boundary leaves only one side inside the dragged tab's section.
+                if pinnedIDs.contains(split.leftID) != pinnedIDs.contains(split.rightID) {
+                    return pinnedIDs.contains(draggingID) ? lo : hi + 1
+                }
+                let groupMid = isVertical
+                    ? (others[lo].frame.minY + others[hi].frame.maxY) / 2
+                    : (others[lo].frame.minX + others[hi].frame.maxX) / 2
+                return mid <= groupMid ? lo : hi + 1
+            }
         }
         return raw
     }
@@ -785,18 +825,16 @@ public enum TabAction: Equatable, Sendable {
     case select(TabSide)
     case swap(TabSide)
     case selectTab(Int)   // 1...9 (9 = last tab)
-    case toggleSplit
-    case swapSplit
-    case resizeSplit(TabSide)
-    case resetSplit
+    case split(SplitCommand)
     case openAppPicker
     case openQuickSwitcher
 }
 
 /// Keyboard shortcuts when Desktab is active:
 /// ⌃ + ←/→ (native desktop-switch keys) switch tabs, super + ←/→ (or super + ⇧ + ←/→) reorder tab / move across displays,
-/// super + 1–9 jump to tab (9 = last tab), super + \ toggle split, super + ⇧ + \ swap split panes,
-/// super + [ / ] resize split, super + 0 reset split 50/50.
+/// super + 1–9 jump to tab (9 = last tab).
+/// Split, picker, and switcher shortcuts always use ⌃⌥, whatever `super` is: a single-key super such as ⌘ or ⇧
+/// would take ⌘T, ⌘[ or a typed capital T away from the focused app.
 public enum TabHotkeys {
     /// macOS virtual key codes for ANSI top-row digits 1...9.
     public static let digitKeyCodes: [(keyCode: Int64, number: Int)] = [
@@ -813,15 +851,31 @@ public enum TabHotkeys {
         }
     }
 
-    /// `super + ↑ / ↓` (commonly bound to window tiling) are swallowed while Desktab is active.
+    public static let commandModifiers: UInt64 = Hotkeys.control | Hotkeys.option
+
+    /// ⌃⌥↑ / ⌃⌥↓ are common window-tiling shortcuts, so they are swallowed in wrapped windows when `super` is ⌃⌥.
+    /// Other supers are left alone because they select or navigate text.
     public static func isSuppressed(keyCode: Int64, flags: UInt64, superKey: UInt64) -> Bool {
-        guard superKey != 0 else { return false }
-        guard keyCode == Hotkeys.up || keyCode == Hotkeys.down else { return false }
-        return (flags & Hotkeys.relevant) == superKey
+        guard superKey == commandModifiers, keyCode == Hotkeys.up || keyCode == Hotkeys.down else { return false }
+        return flags & Hotkeys.relevant == superKey
+    }
+
+    private static func command(keyCode: Int64, flags: UInt64) -> TabAction? {
+        switch (flags & Hotkeys.relevant, keyCode) {
+        case (commandModifiers, Hotkeys.backslashKey): return .split(.toggle)
+        case (commandModifiers | Hotkeys.shift, Hotkeys.backslashKey): return .split(.swapPanes)
+        case (commandModifiers, Hotkeys.leftBracketKey): return .split(.nudge(.left))
+        case (commandModifiers, Hotkeys.rightBracketKey): return .split(.nudge(.right))
+        case (commandModifiers, Hotkeys.zeroKey): return .split(.resetRatio)
+        case (commandModifiers, Hotkeys.tKey): return .openAppPicker
+        case (commandModifiers, Hotkeys.kKey): return .openQuickSwitcher
+        default: return nil
+        }
     }
 
     public static func action(keyCode: Int64, flags: UInt64, superKey: UInt64) -> TabAction? {
         if let ctrl = ctrlArrow(keyCode: keyCode, flags: flags) { return ctrl }
+        if let command = command(keyCode: keyCode, flags: flags) { return command }
         guard superKey != 0 else { return nil }
         let held = flags & Hotkeys.relevant
         guard held & superKey == superKey else { return nil }
@@ -834,12 +888,6 @@ public enum TabHotkeys {
             switch keyCode {
             case Hotkeys.left: return .swap(.left)
             case Hotkeys.right: return .swap(.right)
-            case Hotkeys.backslashKey: return .toggleSplit
-            case Hotkeys.leftBracketKey: return .resizeSplit(.left)
-            case Hotkeys.rightBracketKey: return .resizeSplit(.right)
-            case Hotkeys.zeroKey: return .resetSplit
-            case Hotkeys.tKey: return .openAppPicker
-            case Hotkeys.kKey: return .openQuickSwitcher
             default: return nil
             }
         }
@@ -847,7 +895,6 @@ public enum TabHotkeys {
             switch keyCode {
             case Hotkeys.left: return .swap(.left)
             case Hotkeys.right: return .swap(.right)
-            case Hotkeys.backslashKey: return .swapSplit
             default: return nil
             }
         }
@@ -860,10 +907,7 @@ public enum TabBarKeyAction: Equatable, Sendable {
     case select(TabSide)
     case swap(TabSide)
     case selectTab(Int)
-    case toggleSplit
-    case swapSplit
-    case resizeSplit(TabSide)
-    case resetSplit
+    case split(SplitCommand)
     case openAppPicker
     case openQuickSwitcher
     case activate
@@ -882,13 +926,13 @@ public enum TabBarKeys {
         case Hotkeys.right, Hotkeys.down:
             return held == 0 ? .select(.right) : held == Hotkeys.shift ? .swap(.right) : nil
         case Hotkeys.backslashKey:
-            return held == 0 ? .toggleSplit : held == Hotkeys.shift ? .swapSplit : nil
+            return held == 0 ? .split(.toggle) : held == Hotkeys.shift ? .split(.swapPanes) : nil
         case Hotkeys.leftBracketKey:
-            return held == 0 ? .resizeSplit(.left) : nil
+            return held == 0 ? .split(.nudge(.left)) : nil
         case Hotkeys.rightBracketKey:
-            return held == 0 ? .resizeSplit(.right) : nil
+            return held == 0 ? .split(.nudge(.right)) : nil
         case Hotkeys.zeroKey:
-            return held == 0 ? .resetSplit : nil
+            return held == 0 ? .split(.resetRatio) : nil
         case Hotkeys.tKey:
             return held == 0 ? .openAppPicker : nil
         case Hotkeys.kKey:
@@ -953,84 +997,5 @@ public struct TabSwipeSwitcher: Sendable {
         active = false
         triggered = false
         accumulatedDX = 0
-    }
-}
-
-/// Case-insensitive filtering and ranking for the new-tab app picker search box.
-public enum AppPickerFilter {
-    /// Returns indices into `names` matching `query`, ranked by:
-    /// 1. Name starts with query
-    /// 2. Any word in name starts with query
-    /// 3. Name contains query anywhere
-    /// Ties preserve the input order (typically alphabetical).
-    public static func matchingIndices(in names: [String], query: String) -> [Int] {
-        let trimmed = query.trimmingCharacters(in: { $0.isWhitespace })
-        guard !trimmed.isEmpty else { return Array(names.indices) }
-        let needle = trimmed.lowercased()
-
-        var prefixMatches: [Int] = []
-        var wordMatches: [Int] = []
-        var substringMatches: [Int] = []
-
-        for (index, rawName) in names.enumerated() {
-            let lower = rawName.lowercased()
-            if lower.hasPrefix(needle) {
-                prefixMatches.append(index)
-            } else if lower.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(needle) }) {
-                wordMatches.append(index)
-            } else if lower.contains(needle) {
-                substringMatches.append(index)
-            }
-        }
-        return prefixMatches + wordMatches + substringMatches
-    }
-
-    /// Matches `(primary, secondary)` text pairs (such as window title + app name) against `query`.
-    public static func matchingIndices(in pairs: [(primary: String, secondary: String)], query: String) -> [Int] {
-        let trimmed = query.trimmingCharacters(in: { $0.isWhitespace })
-        guard !trimmed.isEmpty else { return Array(pairs.indices) }
-        let needle = trimmed.lowercased()
-
-        var prefixMatches: [Int] = []
-        var wordMatches: [Int] = []
-        var substringMatches: [Int] = []
-
-        for (index, pair) in pairs.enumerated() {
-            let p = pair.primary.lowercased()
-            let s = pair.secondary.lowercased()
-            if p.hasPrefix(needle) || s.hasPrefix(needle) {
-                prefixMatches.append(index)
-            } else if p.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(needle) })
-                || s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(where: { $0.hasPrefix(needle) }) {
-                wordMatches.append(index)
-            } else if p.contains(needle) || s.contains(needle) {
-                substringMatches.append(index)
-            }
-        }
-        return prefixMatches + wordMatches + substringMatches
-    }
-}
-
-/// Maintains a capped, deduplicated MRU list of recently launched app identifiers.
-public enum RecentAppsOrder {
-    public static let defaultLimit = 5
-
-    public static func record(_ key: String, in current: [String], limit: Int = defaultLimit) -> [String] {
-        guard !key.isEmpty, limit > 0 else { return current }
-        let normalized = key.lowercased()
-        var next = current.filter { $0.lowercased() != normalized }
-        next.insert(normalized, at: 0)
-        if next.count > limit {
-            next.removeLast(next.count - limit)
-        }
-        return next
-    }
-}
-
-private extension String {
-    func trimmingCharacters(in predicate: (Character) -> Bool) -> String {
-        guard let start = firstIndex(where: { !predicate($0) }),
-              let end = lastIndex(where: { !predicate($0) }) else { return "" }
-        return String(self[start...end])
     }
 }

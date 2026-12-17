@@ -14,13 +14,14 @@ struct TabBarItemState {
     let isPinned: Bool
     let splitPane: SplitPane?
     let isSplitActive: Bool
+
+    /// Window title, or the tab label for windows that don't report one.
+    var displayTitle: String { title.isEmpty ? tabLabel : title }
 }
 
 /// Active or remembered side-by-side split state on one display.
 struct TabBarSplitState: Equatable {
-    let leftID: UInt32
-    let rightID: UInt32
-    let ratio: CGFloat
+    let pair: SplitPair
     let dividerFrame: CGRect      // AX coordinates of the gap between left and right panes
     let isActive: Bool
 }
@@ -53,15 +54,7 @@ final class TabBarController {
     var onCloseWindow: ((UInt32, UInt32) -> Void)?
     var onReorderWindow: ((UInt32, Int, UInt32) -> Void)?
     var onKeyAction: ((TabBarKeyAction, UInt32) -> Void)?
-    var onToggleSplit: ((UInt32) -> Void)?
-    var onBeginSplitPicker: ((UInt32, UInt32) -> Void)?
-    var onCompleteSplitPicker: ((UInt32, UInt32) -> Void)?
-    var onCancelSplitPicker: ((UInt32) -> Void)?
-    var onSplitWindow: ((UInt32, SplitPane, UInt32) -> Void)?
-    var onUnsplit: ((UInt32) -> Void)?
-    var onSwapSplit: ((UInt32) -> Void)?
-    var onResetSplit: ((UInt32) -> Void)?
-    var onResizeSplit: ((UInt32, CGFloat, Bool) -> Void)?
+    var onSplitCommand: ((SplitCommand, UInt32) -> Void)?
     var onOpenApp: ((URL, AppLaunchMode, UInt32) -> Void)?
     var onTogglePin: ((UInt32, UInt32) -> Void)?
     var titleLookup: ((UInt32) -> String?)?
@@ -104,14 +97,15 @@ final class TabBarController {
             self.panels[displayID]?.isAppPickerOpen = false
             self.onOpenApp?(app.url, mode, displayID)
         }
-        appPickerPanel.onSelectTab = { [weak self] windowID, isSplit in
+        appPickerPanel.onSelectTab = { [weak self] tab, isSplit in
             guard let self, let displayID = self.appPickerDisplayID else { return }
             self.appPickerDisplayID = nil
             self.panels[displayID]?.isAppPickerOpen = false
-            if isSplit {
-                self.onSplitWindow?(windowID, .right, displayID)
+            // Panes share one display, so a window on another display can only be switched to.
+            if isSplit, tab.displayID == displayID {
+                self.onSplitCommand?(.pair(windowID: tab.item.id, side: .right), displayID)
             } else {
-                self.onSelectWindow?(windowID, displayID)
+                self.onSelectWindow?(tab.item.id, tab.displayID)
             }
         }
         appPickerPanel.onDismiss = { [weak self] in
@@ -266,11 +260,11 @@ final class TabBarController {
             self.dismissPreview(animated: false)
             self.onKeyAction?(action, displayID)
         }
-        panel.onToggleSplit = { [weak self] in
+        panel.onSplitCommand = { [weak self] command in
             guard let self else { return }
             self.dismissAppPicker()
             self.dismissPreview(animated: false)
-            self.onToggleSplit?(displayID)
+            self.onSplitCommand?(command, displayID)
         }
         panel.onToggleAppPicker = { [weak self] anchorAX in
             self?.toggleAppPicker(onDisplay: displayID, anchorAX: anchorAX)
@@ -283,31 +277,6 @@ final class TabBarController {
             self.dismissAppPicker()
             self.dismissPreview(animated: false)
             self.onTogglePin?(windowID, displayID)
-        }
-        panel.onBeginSplitPicker = { [weak self] windowID in
-            guard let self else { return }
-            self.dismissPreview(animated: false)
-            self.onBeginSplitPicker?(windowID, displayID)
-        }
-        panel.onSplitWindow = { [weak self] windowID, side in
-            guard let self else { return }
-            self.dismissPreview(animated: false)
-            self.onSplitWindow?(windowID, side, displayID)
-        }
-        panel.onUnsplit = { [weak self] in
-            guard let self else { return }
-            self.dismissPreview(animated: false)
-            self.onUnsplit?(displayID)
-        }
-        panel.onSwapSplit = { [weak self] in
-            guard let self else { return }
-            self.dismissPreview(animated: false)
-            self.onSwapSplit?(displayID)
-        }
-        panel.onResetSplit = { [weak self] in
-            guard let self else { return }
-            self.dismissPreview(animated: false)
-            self.onResetSplit?(displayID)
         }
         panel.onContextMenuWillOpen = { [weak self] in
             guard let self else { return }
@@ -326,14 +295,14 @@ final class TabBarController {
         let picker = DesktabSplitPickerPanel(displayID: displayID)
         picker.accentColor = accentColor
         picker.onSelectCandidate = { [weak self] windowID in
-            self?.onCompleteSplitPicker?(windowID, displayID)
+            self?.onSplitCommand?(.completePick(windowID: windowID), displayID)
         }
         picker.onOpenAppForSplit = { [weak self] in
             guard let self, let leftID = self.states[displayID]?.splitPicker?.leftID else { return }
             self.openSplitAppPicker(leftID: leftID, onDisplay: displayID)
         }
         picker.onCancel = { [weak self] in
-            self?.onCancelSplitPicker?(displayID)
+            self?.onSplitCommand?(.cancelPick, displayID)
         }
         pickers[displayID] = picker
         return picker
@@ -342,19 +311,10 @@ final class TabBarController {
     private func makeDivider(for displayID: UInt32) -> DesktabSplitDividerPanel {
         let divider = DesktabSplitDividerPanel(displayID: displayID)
         divider.accentColor = accentColor
-        divider.onResize = { [weak self] ratio, finished in
+        divider.onCommand = { [weak self] command in
             guard let self else { return }
             self.dismissPreview(animated: false)
-            self.onResizeSplit?(displayID, ratio, finished)
-        }
-        divider.onReset = { [weak self] in
-            self?.onResetSplit?(displayID)
-        }
-        divider.onSwap = { [weak self] in
-            self?.onSwapSplit?(displayID)
-        }
-        divider.onUnsplit = { [weak self] in
-            self?.onUnsplit?(displayID)
+            self.onSplitCommand?(command, displayID)
         }
         dividers[displayID] = divider
         return divider
@@ -372,39 +332,31 @@ final class TabBarController {
             dismissAppPicker()
             return
         }
-        dismissAppPicker()
-        dismissPreview(animated: false)
-        guard let state = states[displayID],
-              let primaryHeight = NSScreen.screens.first?.frame.height else { return }
-        appPickerDisplayID = displayID
-        appPickerPanel.accentColor = accentColor
-        appPickerPanel.show(
-            mode: .quickSwitcher(tabs: state.items),
-            anchorAX: nil,
-            barPosition: state.position,
-            barFrameAX: state.barFrame,
-            visibleFrameAX: state.display.visibleFrame,
-            primaryHeight: primaryHeight
-        )
+        let otherDisplays = states.keys.filter { $0 != displayID }.sorted()
+        let tabs = ([displayID] + otherDisplays).flatMap { id in
+            (states[id]?.items ?? []).map { SwitcherTab(item: $0, displayID: id) }
+        }
+        presentAppPicker(mode: .quickSwitcher(tabs: tabs), placement: .centered, onDisplay: displayID)
     }
 
     private func openSplitAppPicker(leftID: UInt32, onDisplay displayID: UInt32) {
+        guard let state = states[displayID] else { return }
+        presentAppPicker(mode: .splitLaunch(leftID: leftID),
+                         placement: .overPane(state.splitPicker?.pickerFrame ?? state.contentFrame),
+                         onDisplay: displayID)
+    }
+
+    private func presentAppPicker(mode: AppPickerMode, placement: AppPickerPlacement, onDisplay displayID: UInt32) {
         dismissAppPicker()
         dismissPreview(animated: false)
         guard let state = states[displayID],
               let primaryHeight = NSScreen.screens.first?.frame.height else { return }
-        let pickerFrame = state.splitPicker?.pickerFrame ?? state.contentFrame
-        let anchor = CGRect(x: pickerFrame.midX - 1, y: state.barFrame.minY, width: 2, height: state.barFrame.height)
         appPickerDisplayID = displayID
+        if case .newTab = mode { panels[displayID]?.isAppPickerOpen = true }
         appPickerPanel.accentColor = accentColor
-        appPickerPanel.show(
-            mode: .splitLaunch(leftID: leftID),
-            anchorAX: anchor,
-            barPosition: state.position,
-            barFrameAX: state.barFrame,
-            visibleFrameAX: state.display.visibleFrame,
-            primaryHeight: primaryHeight
-        )
+        appPickerPanel.show(mode: mode, placement: placement, barPosition: state.position,
+                            barFrameAX: state.barFrame, visibleFrameAX: state.display.visibleFrame,
+                            primaryHeight: primaryHeight)
     }
 
     private func toggleAppPicker(onDisplay displayID: UInt32, anchorAX: CGRect) {
@@ -418,21 +370,7 @@ final class TabBarController {
             lastAppPickerDismiss = nil
             return
         }
-        dismissAppPicker()
-        dismissPreview(animated: false)
-        guard let state = states[displayID],
-              let primaryHeight = NSScreen.screens.first?.frame.height else { return }
-        appPickerDisplayID = displayID
-        panels[displayID]?.isAppPickerOpen = true
-        appPickerPanel.accentColor = accentColor
-        appPickerPanel.show(
-            mode: .newTab,
-            anchorAX: anchorAX,
-            barPosition: state.position,
-            barFrameAX: state.barFrame,
-            visibleFrameAX: state.display.visibleFrame,
-            primaryHeight: primaryHeight
-        )
+        presentAppPicker(mode: .newTab, placement: .besideBar(anchorAX), onDisplay: displayID)
     }
 
     private func dismissAppPicker() {
@@ -625,20 +563,15 @@ private final class DesktabBarPanel: NSPanel {
     var onDragBegan: (() -> Void)?
     var onDragEnded: ((UInt32, Int?) -> Void)?
     var onKeyAction: ((TabBarKeyAction) -> Void)?
-    var onToggleSplit: (() -> Void)?
+    var onSplitCommand: ((SplitCommand) -> Void)?
     var onToggleAppPicker: ((CGRect) -> Void)?
     var onDoubleClickEmpty: (() -> Void)?
     var onTogglePin: ((UInt32) -> Void)?
-    var onBeginSplitPicker: ((UInt32) -> Void)?
-    var onSplitWindow: ((UInt32, SplitPane) -> Void)?
-    var onUnsplit: (() -> Void)?
-    var onSwapSplit: (() -> Void)?
-    var onResetSplit: (() -> Void)?
     var onContextMenuWillOpen: (() -> Void)?
     var onContextMenuDidClose: (() -> Void)?
 
     var isAppPickerOpen: Bool = false {
-        didSet { newTabButton.isPickerOpen = isAppPickerOpen }
+        didSet { newTabButton.isOn = isAppPickerOpen }
     }
 
     var accentColor: NSColor = .systemBlue {
@@ -664,8 +597,8 @@ private final class DesktabBarPanel: NSPanel {
     private let documentView = DesktabFlippedDocumentView()
     private let splitGroupBackdrop = NSView()
     private let splitGroupDivider = NSView()
-    private let newTabButton = DesktabNewTabButton()
-    private let splitButton = DesktabSplitButton()
+    private let newTabButton = DesktabBarButton(symbolName: "plus", label: "Open App in New Tab")
+    private let splitButton = DesktabBarButton(symbolName: "rectangle.split.2x1", label: "Split View")
     private var tabs: [UInt32: DesktabTabView] = [:]
     private var currentFrames: [TabItemFrame] = []
     private var currentPinnedIDs: Set<UInt32> = []
@@ -729,8 +662,7 @@ private final class DesktabBarPanel: NSPanel {
         }
         newTabButton.toolTip = "Open App in New Tab"
 
-        splitButton.onClick = { [weak self] in self?.onToggleSplit?() }
-        splitButton.isHidden = true
+        splitButton.onClick = { [weak self] in self?.onSplitCommand?(.toggle) }
 
         let root = DesktabBarRootView()
         root.onMouseExited = { [weak self] in self?.onBarMouseExited?() }
@@ -794,12 +726,11 @@ private final class DesktabBarPanel: NSPanel {
         let pinnedIDs = Set(state.items.filter(\.isPinned).map(\.id))
         currentPinnedIDs = pinnedIDs
         let canSplit = ids.count >= 2
-        let splitReservedWidth: CGFloat = canSplit ? TabBarLayout.splitButtonWidth : 0
         let trailingSize: CGFloat = isVertical
             ? TabBarLayout.verticalFooterHeight
-            : TabBarLayout.newTabButtonWidth + splitReservedWidth
+            : TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth
         let computed = TabBarLayout.compute(ids: ids, in: state.barFrame, position: state.position,
-                                            trailingAccessoryWidth: trailingSize,
+                                            trailingAccessoryLength: trailingSize,
                                             pinnedIDs: pinnedIDs)
         currentFrames = computed.tabFrames
         let targetCocoa = cocoaRect(fromAX: computed.panelFrame, primaryHeight: primaryHeight)
@@ -826,24 +757,22 @@ private final class DesktabBarPanel: NSPanel {
             tabFrames: computed.tabFrames,
             scrolls: computed.scrolls,
             position: state.position,
-            trailingReservedWidth: splitReservedWidth
+            trailingReservedWidth: TabBarLayout.splitButtonWidth
         )
         newTabButton.accentColor = accentColor
-        newTabButton.isPickerOpen = isAppPickerOpen
+        newTabButton.isOn = isAppPickerOpen
 
-        splitButton.isHidden = !canSplit
-        if canSplit {
-            splitButton.frame = TabBarLayout.splitButtonFrame(
-                in: bounds.size,
-                tabFrames: computed.tabFrames,
-                scrolls: computed.scrolls,
-                position: state.position
-            )
-            splitButton.accentColor = accentColor
-            let splitHighlighted = state.split?.isActive == true || state.splitPicker != nil
-            splitButton.isSplitActive = splitHighlighted
-            splitButton.toolTip = splitHighlighted ? "Exit Split View" : "Split View Side by Side"
-        }
+        splitButton.frame = TabBarLayout.splitButtonFrame(
+            in: bounds.size,
+            tabFrames: computed.tabFrames,
+            scrolls: computed.scrolls,
+            position: state.position
+        )
+        splitButton.accentColor = accentColor
+        splitButton.isEnabled = canSplit
+        splitButton.isOn = state.split?.isActive == true || state.splitPicker != nil
+        splitButton.toolTip = !canSplit ? "Open a second window to use Split View"
+            : splitButton.isOn ? "Exit Split View" : "Split View Side by Side"
 
         let itemByID = Dictionary(uniqueKeysWithValues: state.items.map { ($0.id, $0) })
         let liveIDs = Set(ids)
@@ -900,8 +829,8 @@ private final class DesktabBarPanel: NSPanel {
         }
         let edges = TabBarLayout.overflowEdges(
             scrollOffset: isVertical ? scrollView.contentView.bounds.origin.y : scrollView.contentView.bounds.origin.x,
-            contentWidth: isVertical ? documentView.bounds.height : documentView.bounds.width,
-            viewportWidth: viewportSize
+            contentLength: isVertical ? documentView.bounds.height : documentView.bounds.width,
+            viewportLength: viewportSize
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -935,16 +864,17 @@ private final class DesktabBarPanel: NSPanel {
 
     private func layoutSplitGroupBackdrop(frames: [TabItemFrame], split: TabBarSplitState?) {
         guard let split,
-              let leftFrame = frames.first(where: { $0.id == split.leftID })?.frame,
-              let rightFrame = frames.first(where: { $0.id == split.rightID })?.frame else {
+              case let pairFrames = frames.filter({ split.pair.contains($0.id) }).map(\.frame), pairFrames.count == 2 else {
             splitGroupBackdrop.isHidden = true
             return
         }
-        let union = leftFrame.union(rightFrame)
+        // Strip order, which differs from pane order when only the right pane is pinned.
+        let first = pairFrames[0], second = pairFrames[1]
+        let union = first.union(second)
         splitGroupBackdrop.frame = union
         if position.isVertical {
             splitGroupBackdrop.layer?.cornerRadius = 13
-            let midY = (((leftFrame.maxY + rightFrame.minY) / 2) - union.minY).rounded()
+            let midY = (((first.maxY + second.minY) / 2) - union.minY).rounded()
             let dividerW: CGFloat = max(16, union.width - 20)
             splitGroupDivider.frame = CGRect(
                 x: ((union.width - dividerW) / 2).rounded(),
@@ -954,7 +884,7 @@ private final class DesktabBarPanel: NSPanel {
             )
         } else {
             splitGroupBackdrop.layer?.cornerRadius = union.height / 2
-            let midX = (((leftFrame.maxX + rightFrame.minX) / 2) - union.minX).rounded()
+            let midX = (((first.maxX + second.minX) / 2) - union.minX).rounded()
             let dividerH: CGFloat = max(10, union.height - 14)
             splitGroupDivider.frame = CGRect(
                 x: midX,
@@ -1016,13 +946,9 @@ private final class DesktabBarPanel: NSPanel {
         tab.accentColor = accentColor
         tab.isBarKey = isKeyWindow
         tab.onClick = { [weak self] id in self?.onSelect?(id) }
-        tab.onOptionClick = { [weak self] id in self?.onSplitWindow?(id, .right) }
+        tab.onSplitCommand = { [weak self] command in self?.onSplitCommand?(command) }
         tab.onClose = { [weak self] id in self?.onClose?(id) }
         tab.onTogglePin = { [weak self] id in self?.onTogglePin?(id) }
-        tab.onBeginSplitPicker = { [weak self] id in self?.onBeginSplitPicker?(id) }
-        tab.onUnsplit = { [weak self] in self?.onUnsplit?() }
-        tab.onSwapSplit = { [weak self] in self?.onSwapSplit?() }
-        tab.onResetSplit = { [weak self] in self?.onResetSplit?() }
         tab.onContextMenuWillOpen = { [weak self] in self?.onContextMenuWillOpen?() }
         tab.onContextMenuDidClose = { [weak self] in self?.onContextMenuDidClose?() }
         tab.onHoverEnter = { [weak self, weak tab] id in
@@ -1058,7 +984,7 @@ private final class DesktabBarPanel: NSPanel {
             grabOffset: grabOffset,
             targetIndex: originalIndex
         )
-        if let split = currentSplit, split.leftID == windowID || split.rightID == windowID {
+        if let split = currentSplit, split.pair.leftID == windowID || split.pair.rightID == windowID {
             splitGroupBackdrop.isHidden = true
         }
         documentView.addSubview(tab, positioned: .above, relativeTo: nil)
@@ -1086,12 +1012,11 @@ private final class DesktabBarPanel: NSPanel {
             }
         }
 
-        let activeSplitPair = currentSplit.map { SplitPair(leftID: $0.leftID, rightID: $0.rightID, ratio: $0.ratio) }
         guard let newTarget = TabBarLayout.dropIndex(forMid: isVertical ? tab.frame.midY : tab.frame.midX,
                                                      isVertical: isVertical,
                                                      restingFrames: d.restingFrames,
                                                      draggingID: windowID,
-                                                     split: activeSplitPair,
+                                                     split: currentSplit?.pair,
                                                      pinnedIDs: currentPinnedIDs),
               newTarget != d.targetIndex else { return }
         d.targetIndex = newTarget
@@ -1105,9 +1030,9 @@ private final class DesktabBarPanel: NSPanel {
                 tabs[item.id]?.animator().frame = item.frame
             }
             if let split = currentSplit,
-               split.leftID != windowID, split.rightID != windowID,
-               let lf = reordered.first(where: { $0.id == split.leftID })?.frame,
-               let rf = reordered.first(where: { $0.id == split.rightID })?.frame {
+               split.pair.leftID != windowID, split.pair.rightID != windowID,
+               let lf = reordered.first(where: { $0.id == split.pair.leftID })?.frame,
+               let rf = reordered.first(where: { $0.id == split.pair.rightID })?.frame {
                 splitGroupBackdrop.animator().frame = lf.union(rf)
             }
         }
@@ -1193,13 +1118,9 @@ private final class DesktabBarRootView: NSView {
 private final class DesktabTabView: NSView, NSMenuDelegate {
     let windowID: UInt32
     var onClick: ((UInt32) -> Void)?
-    var onOptionClick: ((UInt32) -> Void)?
+    var onSplitCommand: ((SplitCommand) -> Void)?
     var onClose: ((UInt32) -> Void)?
     var onTogglePin: ((UInt32) -> Void)?
-    var onBeginSplitPicker: ((UInt32) -> Void)?
-    var onUnsplit: (() -> Void)?
-    var onSwapSplit: (() -> Void)?
-    var onResetSplit: (() -> Void)?
     var onContextMenuWillOpen: (() -> Void)?
     var onContextMenuDidClose: (() -> Void)?
     var onHoverEnter: ((UInt32) -> Void)?
@@ -1654,7 +1575,7 @@ private final class DesktabTabView: NSView, NSMenuDelegate {
         let point = convert(event.locationInWindow, from: nil)
         if wasPressed && bounds.contains(point) {
             if event.modifierFlags.contains(.option), canSplit {
-                onOptionClick?(windowID)
+                onSplitCommand?(.pair(windowID: windowID, side: .right))
             } else {
                 onClick?(windowID)
             }
@@ -1680,22 +1601,15 @@ private final class DesktabTabView: NSView, NSMenuDelegate {
         menu.addItem(pinItem)
         menu.addItem(.separator())
 
+        let perform: (SplitCommand) -> Void = { [weak self] command in self?.onSplitCommand?(command) }
         if splitPane != nil {
-            let swapItem = NSMenuItem(title: "Swap Split Panes", action: #selector(menuSwapSplit), keyEquivalent: "")
-            swapItem.target = self
-            menu.addItem(swapItem)
-
-            let resetItem = NSMenuItem(title: "Reset Split to 50 / 50", action: #selector(menuResetSplit), keyEquivalent: "")
-            resetItem.target = self
-            menu.addItem(resetItem)
-
-            let unsplitItem = NSMenuItem(title: "Unsplit View", action: #selector(menuUnsplit), keyEquivalent: "")
-            unsplitItem.target = self
-            menu.addItem(unsplitItem)
+            SplitMenuItem.arrangementItems(perform: perform).forEach(menu.addItem)
         } else if canSplit {
-            let openSplit = NSMenuItem(title: "Open in Split View", action: #selector(menuOpenSplitView), keyEquivalent: "")
-            openSplit.target = self
-            menu.addItem(openSplit)
+            menu.addItem(SplitMenuItem("Open in Split View", .pickPartner(windowID: windowID), perform: perform))
+            if !isActiveTab {
+                menu.addItem(SplitMenuItem("Split Left of Active Tab", .pair(windowID: windowID, side: .left), perform: perform))
+                menu.addItem(SplitMenuItem("Split Right of Active Tab", .pair(windowID: windowID, side: .right), perform: perform))
+            }
         }
         if let last = menu.items.last, !last.isSeparatorItem {
             menu.addItem(.separator())
@@ -1711,187 +1625,49 @@ private final class DesktabTabView: NSView, NSMenuDelegate {
     }
 
     @objc private func menuTogglePin() { onTogglePin?(windowID) }
-    @objc private func menuOpenSplitView() { onBeginSplitPicker?(windowID) }
-    @objc private func menuSwapSplit() { onSwapSplit?() }
-    @objc private func menuResetSplit() { onResetSplit?() }
-    @objc private func menuUnsplit() { onUnsplit?() }
     @objc private func menuClose() { onClose?(windowID) }
 }
 
-// MARK: - New-tab plus button in tab bar
+// MARK: - Icon buttons at the end of the tab bar
 
 @MainActor
-private final class DesktabNewTabButton: NSView {
-    var onClick: (() -> Void)?
-    var accentColor: NSColor = .systemBlue { didSet { updateAppearance() } }
-    var isPickerOpen: Bool = false { didSet { if isPickerOpen != oldValue { updateAppearance() } } }
-
-    private let iconView = NSImageView()
-    private var isHovered = false
-    private var isPressed = false
-    private var tracking: NSTrackingArea?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = frameRect.height > 0 ? frameRect.height / 2 : 14
-        layer?.masksToBounds = true
-
-        iconView.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Open App in New Tab")
-        iconView.symbolConfiguration = .init(pointSize: 12.5, weight: .medium)
-        iconView.imageAlignment = .alignCenter
-        addSubview(iconView)
-        updateAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .pointingHand)
-    }
-
-    override func layout() {
-        super.layout()
-        layer?.cornerRadius = bounds.height / 2
-        iconView.frame = bounds
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isPickerOpen {
-                layer?.backgroundColor = accentColor.withAlphaComponent(isPressed ? 0.34 : isHovered ? 0.28 : 0.22).cgColor
-                layer?.borderWidth = 0.75
-                layer?.borderColor = accentColor.withAlphaComponent(0.6).cgColor
-                iconView.contentTintColor = accentColor
-            } else if isHovered {
-                layer?.backgroundColor = (isDark
-                    ? NSColor.white.withAlphaComponent(isPressed ? 0.18 : 0.12)
-                    : NSColor.black.withAlphaComponent(isPressed ? 0.12 : 0.07)).cgColor
-                layer?.borderWidth = 0.5
-                layer?.borderColor = (isDark
-                    ? NSColor.white.withAlphaComponent(0.14)
-                    : NSColor.black.withAlphaComponent(0.08)).cgColor
-                iconView.contentTintColor = .labelColor
-            } else {
-                layer?.backgroundColor = (isDark
-                    ? NSColor.white.withAlphaComponent(0.055)
-                    : NSColor.white.withAlphaComponent(0.32)).cgColor
-                layer?.borderWidth = 0.5
-                layer?.borderColor = (isDark
-                    ? NSColor.white.withAlphaComponent(0.14)
-                    : NSColor.black.withAlphaComponent(0.09)).cgColor
-                iconView.contentTintColor = .secondaryLabelColor
-            }
+private final class DesktabBarButton: PressableView {
+    /// Tinted with the accent color while the thing this button opens is showing.
+    var isOn = false {
+        didSet {
+            guard isOn != oldValue else { return }
+            setAccessibilityValue(isOn ? "on" : "off")
+            updateAppearance()
         }
     }
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        updateAppearance()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        isPressed = false
-        updateAppearance()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        updateAppearance()
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let wasPressed = isPressed
-        isPressed = false
-        updateAppearance()
-        let p = convert(event.locationInWindow, from: nil)
-        if wasPressed && bounds.contains(p) {
-            onClick?()
-        }
-    }
-}
-
-// MARK: - Split toggle button in tab bar
-
-@MainActor
-private final class DesktabSplitButton: NSView {
-    var onClick: (() -> Void)?
-    var accentColor: NSColor = .systemBlue { didSet { updateAppearance() } }
-    var isSplitActive: Bool = false { didSet { if isSplitActive != oldValue { updateAppearance() } } }
-
     private let iconView = NSImageView()
-    private var isHovered = false
-    private var isPressed = false
-    private var tracking: NSTrackingArea?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.cornerRadius = frameRect.height > 0 ? frameRect.height / 2 : 14
-        layer?.masksToBounds = true
-
-        iconView.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Toggle Split View")
+    init(symbolName: String, label: String) {
+        super.init(accessibilityLabel: label)
+        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
         iconView.symbolConfiguration = .init(pointSize: 12, weight: .medium)
         iconView.imageAlignment = .alignCenter
         addSubview(iconView)
         updateAppearance()
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .pointingHand)
-    }
-
     override func layout() {
         super.layout()
         layer?.cornerRadius = bounds.height / 2
         iconView.frame = bounds
+        noteFocusRingMaskChanged()
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
+    override func updateAppearance() {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isSplitActive {
+            if isOn {
                 layer?.backgroundColor = accentColor.withAlphaComponent(isPressed ? 0.34 : isHovered ? 0.28 : 0.22).cgColor
                 layer?.borderWidth = 0.75
                 layer?.borderColor = accentColor.withAlphaComponent(0.6).cgColor
                 iconView.contentTintColor = accentColor
-            } else if isHovered {
+            } else if isHovered, isEnabled {
                 layer?.backgroundColor = (isDark
                     ? NSColor.white.withAlphaComponent(isPressed ? 0.18 : 0.12)
                     : NSColor.black.withAlphaComponent(isPressed ? 0.12 : 0.07)).cgColor
@@ -1908,35 +1684,38 @@ private final class DesktabSplitButton: NSView {
                 layer?.borderColor = (isDark
                     ? NSColor.white.withAlphaComponent(0.14)
                     : NSColor.black.withAlphaComponent(0.09)).cgColor
-                iconView.contentTintColor = .secondaryLabelColor
+                iconView.contentTintColor = isEnabled ? .secondaryLabelColor : .disabledControlTextColor
             }
         }
     }
+}
 
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        updateAppearance()
+// MARK: - Split commands shared by the tab and divider menus
+
+@MainActor
+private final class SplitMenuItem: NSMenuItem {
+    private let command: SplitCommand
+    private let perform: (SplitCommand) -> Void
+
+    init(_ title: String, _ command: SplitCommand, perform: @escaping (SplitCommand) -> Void) {
+        self.command = command
+        self.perform = perform
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
     }
 
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        isPressed = false
-        updateAppearance()
-    }
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
 
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        updateAppearance()
-    }
+    @objc private func fire() { perform(command) }
 
-    override func mouseUp(with event: NSEvent) {
-        let wasPressed = isPressed
-        isPressed = false
-        updateAppearance()
-        let p = convert(event.locationInWindow, from: nil)
-        if wasPressed && bounds.contains(p) {
-            onClick?()
-        }
+    /// Items for a window pair that is already split.
+    static func arrangementItems(perform: @escaping (SplitCommand) -> Void) -> [NSMenuItem] {
+        [
+            SplitMenuItem("Swap Split Panes", .swapPanes, perform: perform),
+            SplitMenuItem("Reset Split to 50 / 50", .resetRatio, perform: perform),
+            SplitMenuItem("Unsplit View", .unsplit, perform: perform),
+        ]
     }
 }
 
@@ -1945,10 +1724,7 @@ private final class DesktabSplitButton: NSView {
 @MainActor
 private final class DesktabSplitDividerPanel: NSPanel {
     let displayID: UInt32
-    var onResize: ((CGFloat, Bool) -> Void)?
-    var onReset: (() -> Void)?
-    var onSwap: (() -> Void)?
-    var onUnsplit: (() -> Void)?
+    var onCommand: ((SplitCommand) -> Void)?
 
     var accentColor: NSColor = .systemBlue {
         didSet { dividerView.accentColor = accentColor }
@@ -1979,10 +1755,7 @@ private final class DesktabSplitDividerPanel: NSPanel {
         dividerView.onDragEnded = { [weak self] screenX in
             self?.handleDrag(screenX: screenX, finished: true)
         }
-        dividerView.onDoubleClick = { [weak self] in self?.onReset?() }
-        dividerView.onReset = { [weak self] in self?.onReset?() }
-        dividerView.onSwap = { [weak self] in self?.onSwap?() }
-        dividerView.onUnsplit = { [weak self] in self?.onUnsplit?() }
+        dividerView.onCommand = { [weak self] command in self?.onCommand?(command) }
         contentView = dividerView
     }
 
@@ -2020,7 +1793,7 @@ private final class DesktabSplitDividerPanel: NSPanel {
         if frame != targetCocoa {
             setFrame(targetCocoa, display: true)
         }
-        onResize?(ratio, finished)
+        onCommand?(.drag(ratio: ratio, finished: finished))
     }
 }
 
@@ -2028,10 +1801,7 @@ private final class DesktabSplitDividerPanel: NSPanel {
 private final class DesktabSplitDividerView: NSView {
     var onDragMoved: ((CGFloat) -> Void)?
     var onDragEnded: ((CGFloat) -> Void)?
-    var onDoubleClick: (() -> Void)?
-    var onReset: (() -> Void)?
-    var onSwap: (() -> Void)?
-    var onUnsplit: (() -> Void)?
+    var onCommand: ((SplitCommand) -> Void)?
 
     var accentColor: NSColor = .systemBlue { didSet { updateAppearance() } }
     private(set) var isDragging = false
@@ -2046,6 +1816,9 @@ private final class DesktabSplitDividerView: NSView {
         wantsLayer = true
         pill.wantsLayer = true
         addSubview(pill)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.splitter)
+        setAccessibilityLabel("Split View divider")
         updateAppearance()
     }
 
@@ -2122,7 +1895,7 @@ private final class DesktabSplitDividerView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
-            onDoubleClick?()
+            onCommand?(.resetRatio)
             return
         }
         isDragging = true
@@ -2145,25 +1918,12 @@ private final class DesktabSplitDividerView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        let reset = NSMenuItem(title: "Reset Split to 50 / 50", action: #selector(menuReset), keyEquivalent: "")
-        reset.target = self
-        menu.addItem(reset)
-
-        let swap = NSMenuItem(title: "Swap Split Panes", action: #selector(menuSwap), keyEquivalent: "")
-        swap.target = self
-        menu.addItem(swap)
-
-        menu.addItem(.separator())
-
-        let unsplit = NSMenuItem(title: "Unsplit View", action: #selector(menuUnsplit), keyEquivalent: "")
-        unsplit.target = self
-        menu.addItem(unsplit)
+        SplitMenuItem.arrangementItems { [weak self] command in self?.onCommand?(command) }.forEach(menu.addItem)
         return menu
     }
 
-    @objc private func menuReset() { onReset?() }
-    @objc private func menuSwap() { onSwap?() }
-    @objc private func menuUnsplit() { onUnsplit?() }
+    override func accessibilityPerformIncrement() -> Bool { onCommand?(.nudge(.right)); return true }
+    override func accessibilityPerformDecrement() -> Bool { onCommand?(.nudge(.left)); return true }
 }
 
 // MARK: - Split-view window picker shown in the open right pane
@@ -2428,71 +2188,31 @@ private final class DesktabSplitPickerView: NSView {
 }
 
 @MainActor
-private final class DesktabPickerCloseButton: NSView {
-    var onClick: (() -> Void)?
+private final class DesktabPickerCloseButton: PressableView {
     private let iconView = NSImageView()
-    private var isHovered = false
-    private var isPressed = false
-    private var tracking: NSTrackingArea?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
+    init() {
+        super.init(accessibilityLabel: "Cancel Split View")
         layer?.cornerRadius = 12
-        layer?.masksToBounds = true
-
-        iconView.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Cancel Split View")
+        iconView.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
         iconView.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
         iconView.imageAlignment = .alignCenter
         addSubview(iconView)
         updateAppearance()
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func layout() { super.layout(); iconView.frame = bounds }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+    override func layout() {
+        super.layout()
+        iconView.frame = bounds
+        noteFocusRingMaskChanged()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
+    override func updateAppearance() {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isPressed {
-                layer?.backgroundColor = (isDark ? NSColor.white.withAlphaComponent(0.20) : NSColor.black.withAlphaComponent(0.14)).cgColor
-                iconView.contentTintColor = .labelColor
-            } else if isHovered {
-                layer?.backgroundColor = (isDark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08)).cgColor
-                iconView.contentTintColor = .labelColor
-            } else {
-                layer?.backgroundColor = NSColor.clear.cgColor
-                iconView.contentTintColor = .secondaryLabelColor
-            }
-        }
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true; updateAppearance() }
-    override func mouseExited(with event: NSEvent) { isHovered = false; isPressed = false; updateAppearance() }
-    override func mouseDown(with event: NSEvent) { isPressed = true; updateAppearance() }
-    override func mouseUp(with event: NSEvent) {
-        let wasPressed = isPressed
-        isPressed = false
-        updateAppearance()
-        if wasPressed && bounds.contains(convert(event.locationInWindow, from: nil)) {
-            onClick?()
+            let alpha: CGFloat = isPressed ? (isDark ? 0.20 : 0.14) : isHovered ? (isDark ? 0.12 : 0.08) : 0
+            layer?.backgroundColor = (isDark ? NSColor.white : .black).withAlphaComponent(alpha).cgColor
+            iconView.contentTintColor = isPressed || isHovered ? .labelColor : .secondaryLabelColor
         }
     }
 }
@@ -2510,81 +2230,54 @@ private final class DesktabSplitPickerRowView: NSView {
     private var isPressed = false
     private var tracking: NSTrackingArea?
 
-    init(item: TabBarItemState) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.masksToBounds = true
-
-        iconBadge.wantsLayer = true
-        iconBadge.layer?.cornerRadius = 8
-        iconBadge.layer?.masksToBounds = true
-        addSubview(iconBadge)
-
-        iconView.image = item.appIcon
+    convenience init(item: TabBarItemState) {
+        let subtitle = [item.appName, item.tabLabel].first { !$0.isEmpty && $0 != item.displayTitle } ?? ""
+        self.init(icon: item.appIcon, title: item.displayTitle, subtitle: subtitle)
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconBadge.addSubview(iconView)
-
-        let primaryText = item.title.isEmpty ? item.tabLabel : item.title
-        let secondaryText: String = {
-            if !item.appName.isEmpty && item.appName != primaryText { return item.appName }
-            if item.tabLabel != primaryText { return item.tabLabel }
-            return ""
-        }()
-
-        titleLabel.stringValue = primaryText
-        titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.cell?.truncatesLastVisibleLine = true
-        addSubview(titleLabel)
-
-        subtitleLabel.stringValue = secondaryText
-        subtitleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
-        subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.cell?.truncatesLastVisibleLine = true
-        addSubview(subtitleLabel)
-
-        updateAppearance()
     }
 
-    init(symbolName: String, title: String, subtitle: String) {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 9
-        layer?.masksToBounds = true
-
-        iconBadge.wantsLayer = true
-        iconBadge.layer?.cornerRadius = 8
-        iconBadge.layer?.masksToBounds = true
-        addSubview(iconBadge)
-
-        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
+    convenience init(symbolName: String, title: String, subtitle: String) {
+        self.init(icon: NSImage(systemSymbolName: symbolName, accessibilityDescription: nil), title: title, subtitle: subtitle)
         iconView.symbolConfiguration = .init(pointSize: 14, weight: .semibold)
         iconView.contentTintColor = .labelColor
         iconView.imageAlignment = .alignCenter
+    }
+
+    private init(icon: NSImage?, title: String, subtitle: String) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.masksToBounds = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
+
+        iconBadge.wantsLayer = true
+        iconBadge.layer?.cornerRadius = 8
+        iconBadge.layer?.masksToBounds = true
+        addSubview(iconBadge)
+        iconView.image = icon
         iconBadge.addSubview(iconView)
 
         titleLabel.stringValue = title
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.textColor = .labelColor
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.cell?.truncatesLastVisibleLine = true
-        addSubview(titleLabel)
-
         subtitleLabel.stringValue = subtitle
-        subtitleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
         subtitleLabel.textColor = .secondaryLabelColor
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.maximumNumberOfLines = 1
-        subtitleLabel.cell?.truncatesLastVisibleLine = true
-        addSubview(subtitleLabel)
+        for label in [titleLabel, subtitleLabel] {
+            label.lineBreakMode = .byTruncatingTail
+            label.maximumNumberOfLines = 1
+            label.cell?.truncatesLastVisibleLine = true
+            addSubview(label)
+        }
 
         updateAppearance()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
     }
 
     @available(*, unavailable)

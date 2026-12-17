@@ -2,6 +2,14 @@ import AppKit
 import ApplicationServices
 import DesktabCore
 
+/// An app launch macOS refused, with what's needed to try it again.
+struct LaunchFailure {
+    let url: URL
+    let mode: AppLaunchMode
+    let displayID: UInt32
+    let reason: String
+}
+
 /// Core Desktab controller: wraps every eligible window on each showing desktop inside a padded Liquid Glass
 /// parent frame with a floating browser-style tab bar, instant tab switching, drag-to-reorder, close-to-quit,
 /// ⌃←/⌃→ + super shortcuts + 1–9 jump, and 3-/4-finger horizontal swipes.
@@ -83,6 +91,7 @@ final class DesktabController {
     private var lastSplitResizeApply: TimeInterval = 0
     private var pendingSplitResize: DispatchWorkItem?
     private var splitPresentWork: DispatchWorkItem?
+    private var splitFitWork: DispatchWorkItem?
     private var suppressingFocusPartner = false
 
     private(set) var isOn = false
@@ -97,10 +106,13 @@ final class DesktabController {
     var onBarUpdate: (([UInt32: TabBarDisplayState]) -> Void)?
     /// Emitted when a multi-finger swipe begins so open hover previews dismiss immediately.
     var onSwipeBegan: (() -> Void)?
-    /// Emitted when `super + T` (or bar `T`) requests the `+` app picker on a display.
+    /// Emitted when `⌃⌥T` (or bar `T`) requests the `+` app picker on a display.
     var onOpenAppPicker: ((UInt32) -> Void)?
-    /// Emitted when `super + K` (or bar `K`) requests the unified quick switcher on a display.
+    /// Emitted when `⌃⌥K` (or bar `K`) requests the unified quick switcher on a display.
     var onOpenQuickSwitcher: ((UInt32) -> Void)?
+
+    /// Emitted when macOS refuses to open an app the user picked.
+    var onLaunchFailed: ((LaunchFailure) -> Void)?
 
     init(windows: WindowController, barPosition: @escaping () -> TabBarPosition, feedback: Feedback) {
         self.windows = windows
@@ -130,6 +142,7 @@ final class DesktabController {
             displaysFollowUp?.cancel(); displaysFollowUp = nil
             pendingSplitResize?.cancel(); pendingSplitResize = nil
             splitPresentWork?.cancel(); splitPresentWork = nil
+            splitFitWork?.cancel(); splitFitWork = nil
             suppressingFocusPartner = false
             pendingSplitLeft = [:]
             pendingAppLaunches = []
@@ -215,9 +228,27 @@ final class DesktabController {
         return true
     }
 
-    /// Moves `windowID` into the left split pane and exposes the split-window picker in the open right space.
     @discardableResult
-    func beginSplitPicker(windowID: UInt32, onDisplay displayID: UInt32) -> Bool {
+    func performSplit(_ command: SplitCommand, onDisplay displayID: UInt32) -> Bool {
+        switch command {
+        case .toggle: toggleSplit(onDisplay: displayID)
+        case .unsplit: rearrangeSplit(onDisplay: displayID) { $0.unsplit() }
+        case .swapPanes: rearrangeSplit(onDisplay: displayID) { $0.swapSplitPanes() }
+        case .resetRatio: setSplitRatio(onDisplay: displayID) { $0.setSplitRatio(SplitPair.defaultRatio) }
+        case .nudge(let side):
+            setSplitRatio(onDisplay: displayID) {
+                $0.nudgeSplitRatio(by: side == .left ? -SplitPair.resizeStep : SplitPair.resizeStep)
+            }
+        case .drag(let ratio, let finished): dragSplit(onDisplay: displayID, ratio: ratio, finished: finished)
+        case .pickPartner(let windowID): beginSplitPicker(windowID: windowID, onDisplay: displayID)
+        case .completePick(let windowID): completeSplitPicker(rightWindowID: windowID, onDisplay: displayID)
+        case .cancelPick: cancelSplitPicker(onDisplay: displayID)
+        case .pair(let windowID, let side): split(windowID: windowID, side: side, onDisplay: displayID)
+        }
+    }
+
+    /// Moves `windowID` into the left split pane and exposes the split-window picker in the open right space.
+    private func beginSplitPicker(windowID: UInt32, onDisplay displayID: UInt32) -> Bool {
         guard isOn, let m = members[windowID], m.group.display == displayID,
               showingDisplay(of: m.group) != nil, var group = groups[m.group],
               group.items.count >= 2 else { return false }
@@ -235,8 +266,7 @@ final class DesktabController {
     }
 
     /// Completes a pending split by placing `rightWindowID` in the right pane alongside the pending left window.
-    @discardableResult
-    func completeSplitPicker(rightWindowID: UInt32, onDisplay displayID: UInt32) -> Bool {
+    private func completeSplitPicker(rightWindowID: UInt32, onDisplay displayID: UInt32) -> Bool {
         guard isOn, let space = Spaces.current(on: displayID) else { return false }
         let key = GroupKey(space: space, display: displayID)
         guard let leftID = pendingSplitLeft.removeValue(forKey: key),
@@ -257,8 +287,7 @@ final class DesktabController {
     }
 
     /// Cancels a pending split picker and restores the left window to full width.
-    @discardableResult
-    func cancelSplitPicker(onDisplay displayID: UInt32) -> Bool {
+    private func cancelSplitPicker(onDisplay displayID: UInt32) -> Bool {
         guard isOn, let space = Spaces.current(on: displayID) else { return false }
         let key = GroupKey(space: space, display: displayID)
         guard pendingSplitLeft.removeValue(forKey: key) != nil,
@@ -271,8 +300,7 @@ final class DesktabController {
     }
 
     /// Toggles side-by-side split view for the active tab on `displayID`.
-    @discardableResult
-    func toggleSplit(onDisplay displayID: UInt32) -> Bool {
+    private func toggleSplit(onDisplay displayID: UInt32) -> Bool {
         guard isOn, let space = Spaces.current(on: displayID) else { return false }
         let key = GroupKey(space: space, display: displayID)
         if pendingSplitLeft[key] != nil {
@@ -280,15 +308,14 @@ final class DesktabController {
         }
         guard let group = groups[key] else { return false }
         if group.activeSplit != nil {
-            return unsplit(onDisplay: displayID)
+            return performSplit(.unsplit, onDisplay: displayID)
         }
         guard let activeID = group.activeID, group.items.count >= 2 else { return false }
         return beginSplitPicker(windowID: activeID, onDisplay: displayID)
     }
 
     /// Pairs `windowID` with the currently active tab on `displayID`, placing `windowID` on `side`.
-    @discardableResult
-    func split(windowID: UInt32, side: SplitPane, onDisplay displayID: UInt32) -> Bool {
+    private func split(windowID: UInt32, side: SplitPane, onDisplay displayID: UInt32) -> Bool {
         guard isOn, let m = members[windowID], m.group.display == displayID,
               let display = showingDisplay(of: m.group), var group = groups[m.group] else { return false }
         guard let activeID = group.activeID else { return false }
@@ -311,11 +338,11 @@ final class DesktabController {
         return true
     }
 
-    @discardableResult
-    func unsplit(onDisplay displayID: UInt32) -> Bool {
+    /// Applies a change that moves windows between panes or back to full width.
+    private func rearrangeSplit(onDisplay displayID: UInt32, _ change: (inout TabStrip) -> Bool) -> Bool {
         guard isOn, let space = Spaces.current(on: displayID) else { return false }
         let key = GroupKey(space: space, display: displayID)
-        guard let display = showingDisplay(of: key), var group = groups[key], group.unsplit() else { return false }
+        guard let display = showingDisplay(of: key), var group = groups[key], change(&group) else { return false }
         groups[key] = group
         apply(forcePlacement: true)
         presentActiveSelection(in: key, on: display, previousSplit: nil, focusActive: true)
@@ -324,62 +351,66 @@ final class DesktabController {
         return true
     }
 
-    @discardableResult
-    func swapSplitPanes(onDisplay displayID: UInt32) -> Bool {
+    /// Applies a change that only moves the divider of the active split.
+    private func setSplitRatio(onDisplay displayID: UInt32, _ change: (inout TabStrip) -> Bool) -> Bool {
         guard isOn, let space = Spaces.current(on: displayID) else { return false }
         let key = GroupKey(space: space, display: displayID)
-        guard let display = showingDisplay(of: key), var group = groups[key], group.swapSplitPanes() else { return false }
+        guard let display = showingDisplay(of: key), var group = groups[key],
+              group.activeSplit != nil, change(&group), let updated = group.activeSplit else { return false }
         groups[key] = group
-        apply(forcePlacement: true)
-        presentActiveSelection(in: key, on: display, previousSplit: nil, focusActive: true)
+        applySplitFrames(for: key, in: display, split: updated)
+        scheduleSplitFit()
         emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
         feedback.tick()
         return true
     }
 
-    @discardableResult
-    func resetSplitRatio(onDisplay displayID: UInt32) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
-        guard let display = showingDisplay(of: key), var group = groups[key],
-              group.activeSplit != nil else { return false }
-        guard group.setSplitRatio(SplitPair.defaultRatio), let updated = group.activeSplit else { return false }
-        groups[key] = group
-        applySplitFrames(for: key, in: display, split: updated)
-        emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
-        feedback.tick()
-        return true
+    /// Windows with a minimum width can refuse their pane and cover their partner. Once they have settled,
+    /// moves the divider to the width they actually took.
+    private func scheduleSplitFit() {
+        splitFitWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.fitSplits() } }
+        splitFitWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
-    @discardableResult
-    func nudgeSplit(toward side: TabSide, onDisplay displayID: UInt32) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
-        guard let display = showingDisplay(of: key), var group = groups[key],
-              group.activeSplit != nil else { return false }
-        let delta = side == .left ? -SplitPair.resizeStep : SplitPair.resizeStep
-        guard group.nudgeSplitRatio(by: delta), let updated = group.activeSplit else { return false }
-        groups[key] = group
-        applySplitFrames(for: key, in: display, split: updated)
-        emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
-        feedback.tick()
-        return true
+    private func fitSplits() {
+        splitFitWork = nil
+        guard isOn, !isResizingSplit else { return }
+        let displays = ScreenModel.current()
+        var changed = false
+        for display in displays {
+            guard let space = Spaces.current(on: display.id) else { continue }
+            let key = GroupKey(space: space, display: display.id)
+            guard var group = groups[key], let split = group.split, userMoved.isEmpty,
+                  !fight.hasGivenUp(id: split.leftID), !fight.hasGivenUp(id: split.rightID),
+                  let left = members[split.leftID].flatMap({ AX.frame(of: $0.window) }),
+                  let right = members[split.rightID].flatMap({ AX.frame(of: $0.window) }) else { continue }
+            let content = TabBarLayout.split(visibleFrame: display.visibleFrame, position: barPosition(), hasWindows: true).contentFrame
+            guard let ratio = TabBarLayout.splitRatio(fittingLeftWidth: left.width, rightWidth: right.width,
+                                                      in: content, ratio: split.ratio),
+                  group.setSplitRatio(ratio), let fitted = group.split else { continue }
+            groups[key] = group
+            applySplitFrames(for: key, in: display, split: fitted)
+            changed = true
+        }
+        if changed { emitBarUpdate(displays: displays, position: barPosition(), refreshMetadata: false) }
     }
 
     /// Live-resizes the active split pair on `displayID` as the user drags the split divider.
-    func resizeSplit(onDisplay displayID: UInt32, ratio: CGFloat, finished: Bool) {
-        guard isOn, let space = Spaces.current(on: displayID) else { return }
+    private func dragSplit(onDisplay displayID: UInt32, ratio: CGFloat, finished: Bool) -> Bool {
+        guard isOn, let space = Spaces.current(on: displayID) else { return false }
         let key = GroupKey(space: space, display: displayID)
         guard let display = showingDisplay(of: key), var group = groups[key],
               group.activeSplit != nil else {
             if finished { isResizingSplit = false }
-            return
+            return false
         }
         _ = group.setSplitRatio(ratio)
         groups[key] = group
         guard let updated = group.activeSplit else {
             if finished { isResizingSplit = false }
-            return
+            return false
         }
 
         if finished {
@@ -387,11 +418,12 @@ final class DesktabController {
             pendingSplitResize = nil
             applySplitFrames(for: key, in: display, split: updated)
             isResizingSplit = false
+            scheduleSplitFit()
             emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
             if abs(updated.ratio - SplitPair.defaultRatio) < 0.001 {
                 feedback.tick()
             }
-            return
+            return true
         }
 
         isResizingSplit = true
@@ -417,6 +449,7 @@ final class DesktabController {
             pendingSplitResize = work
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
+        return true
     }
 
     /// Closes the window, or quits the app and its bundled background/helper processes when it's the app's last window.
@@ -525,14 +558,17 @@ final class DesktabController {
 
         let targetKey: GroupKey? = Spaces.current(on: displayID).map { GroupKey(space: $0, display: displayID) }
         var splitLeftID: UInt32?
-        if case .splitRight(let explicitLeft) = mode, let key = targetKey {
+        var pairsExistingWindow = false
+        if case .splitRight(let explicitLeft, let newWindow) = mode, let key = targetKey {
             splitLeftID = explicitLeft ?? pendingSplitLeft[key] ?? groups[key]?.activeID
+            pairsExistingWindow = !newWindow
         } else if let key = targetKey, pendingSplitLeft.removeValue(forKey: key) != nil {
             apply(forcePlacement: true)
         }
 
-        // If splitting with an app that already has a window in this tab strip, pair with that window directly.
-        if let leftID = splitLeftID, let key = targetKey, let group = groups[key] {
+        // If splitting with an app that already has a window in this tab strip, pair with that window directly
+        // unless the user asked for a new one.
+        if pairsExistingWindow, let leftID = splitLeftID, let key = targetKey, let group = groups[key] {
             if let existingID = group.items.first(where: { item in
                 guard item.id != leftID, let m = members[item.id] else { return false }
                 let app = NSRunningApplication(processIdentifier: Self.pid(of: m.window))
@@ -581,6 +617,14 @@ final class DesktabController {
         NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, error in
             if let error {
                 log.error("failed to open app \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                let reason = error.localizedDescription
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.pendingAppLaunches.removeAll { $0.appURL == standardizedURL }
+                        self.onLaunchFailed?(LaunchFailure(url: url, mode: mode, displayID: displayID, reason: reason))
+                    }
+                }
                 return
             }
             DispatchQueue.main.async {
@@ -652,14 +696,8 @@ final class DesktabController {
             return swapTab(id, in: key, on: display, toward: side, crossesDisplays: true)
         case .selectTab(let number):
             return selectNumber(number, in: key, on: display)
-        case .toggleSplit:
-            return toggleSplit(onDisplay: display.id)
-        case .swapSplit:
-            return swapSplitPanes(onDisplay: display.id)
-        case .resizeSplit(let side):
-            return nudgeSplit(toward: side, onDisplay: display.id)
-        case .resetSplit:
-            return resetSplitRatio(onDisplay: display.id)
+        case .split(let command):
+            return performSplit(command, onDisplay: display.id)
         case .openAppPicker:
             onOpenAppPicker?(display.id)
             return true
@@ -683,14 +721,8 @@ final class DesktabController {
             return stepTab(toward: side, onDisplay: display.id, crossesDisplays: true)
         case .selectTab(let number):
             return selectNumber(number, in: key, on: display)
-        case .toggleSplit:
-            return toggleSplit(onDisplay: display.id)
-        case .swapSplit:
-            return swapSplitPanes(onDisplay: display.id)
-        case .resizeSplit(let side):
-            return nudgeSplit(toward: side, onDisplay: display.id)
-        case .resetSplit:
-            return resetSplitRatio(onDisplay: display.id)
+        case .split(let command):
+            return performSplit(command, onDisplay: display.id)
         case .openAppPicker:
             onOpenAppPicker?(display.id)
             return true
@@ -737,14 +769,8 @@ final class DesktabController {
             emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
             feedback.tick()
             return true
-        case .toggleSplit:
-            return toggleSplit(onDisplay: displayID)
-        case .swapSplit:
-            return swapSplitPanes(onDisplay: displayID)
-        case .resizeSplit(let side):
-            return nudgeSplit(toward: side, onDisplay: displayID)
-        case .resetSplit:
-            return resetSplitRatio(onDisplay: displayID)
+        case .split(let command):
+            return performSplit(command, onDisplay: displayID)
         case .openAppPicker:
             onOpenAppPicker?(displayID)
             return true
@@ -1179,6 +1205,7 @@ final class DesktabController {
         }
         emitBarUpdate(displays: displays, position: position, refreshMetadata: true)
         guard !placements.isEmpty else { return }
+        defer { if groups.values.contains(where: { $0.split != nil }) { scheduleSplitFit() } }
         windows.applyGroup(placements) { [weak self] in
             guard let self else { return }
             for (id, target) in moved {
@@ -1350,9 +1377,7 @@ final class DesktabController {
             let splitState: TabBarSplitState? = group.split.map { s in
                 let geom = TabBarLayout.splitPanes(in: barSplit.contentFrame, ratio: s.ratio)
                 return TabBarSplitState(
-                    leftID: s.leftID,
-                    rightID: s.rightID,
-                    ratio: geom.effectiveRatio,
+                    pair: SplitPair(leftID: s.leftID, rightID: s.rightID, ratio: geom.effectiveRatio),
                     dividerFrame: geom.dividerFrame,
                     isActive: activeSplit != nil
                 )

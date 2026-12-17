@@ -50,12 +50,12 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     ShortcutHint(keys: "⌃← / ⌃→", detail: "Switch to previous or next window tab (replaces desktop switch while active)")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.label.split(separator: " ").first ?? "")← / →", detail: "Reorder active tab or move it across displays")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.label.split(separator: " ").first ?? "")1–9", detail: "Jump to tab 1–8, or 9 for the last tab")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.label.split(separator: " ").first ?? "")\\", detail: "Toggle side-by-side split view (add ⇧ to swap panes)")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.label.split(separator: " ").first ?? "")[ / ] / 0", detail: "Resize split panes or reset to 50 / 50 (or drag divider)")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.label.split(separator: " ").first ?? "")T / K", detail: "Open new-tab app picker (T) or unified quick switcher (K)")
-                    ShortcutHint(keys: "Mouse", detail: "Drag to reorder; middle-click to close; double-click bar to open app; right-click to pin or split")
+                    ShortcutHint(keys: "\(settings.hotkeyModifier.symbols)← / →", detail: "Reorder active tab or move it across displays")
+                    ShortcutHint(keys: "\(settings.hotkeyModifier.symbols)1–9", detail: "Jump to tab 1–8, or 9 for the last tab")
+                    ShortcutHint(keys: "⌃⌥\\", detail: "Toggle side-by-side split view (add ⇧ to swap panes)")
+                    ShortcutHint(keys: "⌃⌥[ / ] / 0", detail: "Resize split panes or reset to 50 / 50 (or drag divider)")
+                    ShortcutHint(keys: "⌃⌥T / K", detail: "Open new-tab app picker (T) or unified quick switcher (K)")
+                    ShortcutHint(keys: "Mouse", detail: "Drag to reorder; middle-click to close; double-click bar to open app; ⌥-click a tab to split right; right-click to pin or split")
                 }
                 .padding(.vertical, 2)
             }

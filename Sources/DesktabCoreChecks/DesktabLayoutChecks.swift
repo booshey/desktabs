@@ -69,7 +69,7 @@ func runDesktabLayoutChecks() {
     checkEqual(three.tabFrames[0].frame.width, TabBarLayout.idealTabWidth, "3 tabs use idealTabWidth")
 
     // Drag dropIndex & reorderedFrames
-    checkEqual(TabBarLayout.dropIndex(forMidX: three.tabFrames[2].frame.midX + 10, restingFrames: three.tabFrames, draggingID: 1),
+    checkEqual(TabBarLayout.dropIndex(forMid: three.tabFrames[2].frame.midX + 10, isVertical: false, restingFrames: three.tabFrames, draggingID: 1),
                2, "dragging first tab past last midpoint targets index 2")
     let reordered = TabBarLayout.reorderedFrames(from: three.tabFrames, draggingID: 1, targetIndex: 2)
     checkEqual(reordered.map(\.id), [2, 3, 1], "reorderedFrames shifts remaining tabs left")
@@ -90,13 +90,13 @@ func runDesktabLayoutChecks() {
     check(many.tabFrames.allSatisfy { $0.frame.width == TabBarLayout.minTabWidth }, "overflowing tabs clamp to minTabWidth")
 
     // Overflow edge fade detection
-    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 0, contentWidth: 800, viewportWidth: 1000),
+    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 0, contentLength: 800, viewportLength: 1000),
                TabBarOverflowEdges(leading: false, trailing: false), "non-overflowing strip has no edge fades")
-    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 0, contentWidth: 1600, viewportWidth: 1000),
+    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 0, contentLength: 1600, viewportLength: 1000),
                TabBarOverflowEdges(leading: false, trailing: true), "at start of overflowing strip only trailing edge fades")
-    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 200, contentWidth: 1600, viewportWidth: 1000),
+    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 200, contentLength: 1600, viewportLength: 1000),
                TabBarOverflowEdges(leading: true, trailing: true), "in middle of overflowing strip both edges fade")
-    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 600, contentWidth: 1600, viewportWidth: 1000),
+    checkEqual(TabBarLayout.overflowEdges(scrollOffset: 600, contentLength: 1600, viewportLength: 1000),
                TabBarOverflowEdges(leading: true, trailing: false), "at end of overflowing strip only leading edge fades")
 
     // Rescue & fitOnScreen
@@ -206,18 +206,15 @@ func runDesktabLayoutChecks() {
         TabItemFrame(id: 50, frame: CGRect(x: 210, y: 0, width: 100, height: 30)),
     ]
     let pair = SplitPair(leftID: 10, rightID: 30)
-    checkEqual(TabBarLayout.dropIndex(forMidX: 120, restingFrames: dragFrames, draggingID: 50, split: pair),
+    checkEqual(TabBarLayout.dropIndex(forMid: 120, isVertical: false, restingFrames: dragFrames, draggingID: 50, split: pair),
                2, "dragging non-split tab slightly into right half of split stays after split")
-    checkEqual(TabBarLayout.dropIndex(forMidX: 90, restingFrames: dragFrames, draggingID: 50, split: pair),
+    checkEqual(TabBarLayout.dropIndex(forMid: 90, isVertical: false, restingFrames: dragFrames, draggingID: 50, split: pair),
                0, "dragging non-split tab past split midpoint jumps before split")
 
     check(splitStrip.move(id: 30, toIndex: 4), "dragging split pane away from partner succeeds")
     checkEqual(splitStrip.split, nil, "dragging split pane apart unsplits")
 
-    splitStrip.select(id: 10)
-    check(splitStrip.toggleSplitWithAdjacent(), "toggleSplitWithAdjacent splits active with right neighbour")
-    checkEqual(splitStrip.split?.leftID, 10, "toggleSplitWithAdjacent puts active on left")
-    checkEqual(splitStrip.split?.rightID, 50, "toggleSplitWithAdjacent puts next tab on right")
+    splitStrip.setSplit(left: 10, right: 50)
     check(splitStrip.remove(id: 50), "removing a split pane succeeds")
     checkEqual(splitStrip.split, nil, "removing a split pane clears split")
 
@@ -235,20 +232,20 @@ func runDesktabLayoutChecks() {
     checkEqual(snapped, 0.5, "splitRatio snaps near center to 0.5")
 
     // Split hotkeys
-    checkEqual(TabHotkeys.action(keyCode: Hotkeys.backslashKey, flags: sup, superKey: sup), .toggleSplit, "super+\\ toggles split")
-    checkEqual(TabHotkeys.action(keyCode: Hotkeys.backslashKey, flags: sup | Hotkeys.shift, superKey: sup), .swapSplit, "super+shift+\\ swaps split")
-    checkEqual(TabHotkeys.action(keyCode: Hotkeys.leftBracketKey, flags: sup, superKey: sup), .resizeSplit(.left), "super+[ resizes split left")
-    checkEqual(TabHotkeys.action(keyCode: Hotkeys.rightBracketKey, flags: sup, superKey: sup), .resizeSplit(.right), "super+] resizes split right")
-    checkEqual(TabHotkeys.action(keyCode: Hotkeys.zeroKey, flags: sup, superKey: sup), .resetSplit, "super+0 resets split")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.backslashKey, flags: 0), .toggleSplit, "bar \\ toggles split")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.backslashKey, flags: Hotkeys.shift), .swapSplit, "bar shift+\\ swaps split")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.leftBracketKey, flags: 0), .resizeSplit(.left), "bar [ resizes split left")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.rightBracketKey, flags: 0), .resizeSplit(.right), "bar ] resizes split right")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.zeroKey, flags: 0), .resetSplit, "bar 0 resets split")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.backslashKey, flags: sup, superKey: sup), .split(.toggle), "super+\\ toggles split")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.backslashKey, flags: sup | Hotkeys.shift, superKey: sup), .split(.swapPanes), "super+shift+\\ swaps split")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.leftBracketKey, flags: sup, superKey: sup), .split(.nudge(.left)), "super+[ resizes split left")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.rightBracketKey, flags: sup, superKey: sup), .split(.nudge(.right)), "super+] resizes split right")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.zeroKey, flags: sup, superKey: sup), .split(.resetRatio), "super+0 resets split")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.backslashKey, flags: 0), .split(.toggle), "bar \\ toggles split")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.backslashKey, flags: Hotkeys.shift), .split(.swapPanes), "bar shift+\\ swaps split")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.leftBracketKey, flags: 0), .split(.nudge(.left)), "bar [ resizes split left")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.rightBracketKey, flags: 0), .split(.nudge(.right)), "bar ] resizes split right")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.zeroKey, flags: 0), .split(.resetRatio), "bar 0 resets split")
 
     // New-tab `+` button layout: follows last tab when non-scrolling, pins before split button when scrolling
     let singleLayout = TabBarLayout.compute(ids: [1], in: barFrame, position: .top,
-                                            trailingAccessoryWidth: TabBarLayout.newTabButtonWidth)
+                                            trailingAccessoryLength: TabBarLayout.newTabButtonWidth)
     let singlePlus = TabBarLayout.newTabButtonFrame(in: barFrame.size, tabFrames: singleLayout.tabFrames,
                                                     scrolls: singleLayout.scrolls, trailingReservedWidth: 0)
     checkEqual(singlePlus.minX, singleLayout.tabFrames[0].frame.maxX + 6, "plus button follows single tab")
@@ -256,14 +253,14 @@ func runDesktabLayoutChecks() {
     checkEqual(singlePlus.midY, barFrame.height / 2, "plus button is vertically centered")
 
     let multiLayout = TabBarLayout.compute(ids: [1, 2, 3], in: barFrame, position: .top,
-                                           trailingAccessoryWidth: TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth)
+                                           trailingAccessoryLength: TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth)
     let multiPlus = TabBarLayout.newTabButtonFrame(in: barFrame.size, tabFrames: multiLayout.tabFrames,
                                                    scrolls: multiLayout.scrolls,
                                                    trailingReservedWidth: TabBarLayout.splitButtonWidth)
     checkEqual(multiPlus.minX, multiLayout.tabFrames[2].frame.maxX + 6, "plus button follows last tab when non-scrolling")
 
     let overflowLayout = TabBarLayout.compute(ids: Array(1...25).map(UInt32.init), in: barFrame, position: .top,
-                                              trailingAccessoryWidth: TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth)
+                                              trailingAccessoryLength: TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth)
     let overflowPlus = TabBarLayout.newTabButtonFrame(in: barFrame.size, tabFrames: overflowLayout.tabFrames,
                                                       scrolls: overflowLayout.scrolls,
                                                       trailingReservedWidth: TabBarLayout.splitButtonWidth)
@@ -319,7 +316,7 @@ func runDesktabLayoutChecks() {
     let pinnedLayout = TabBarLayout.compute(ids: [30, 10, 20], in: barFrame, position: .top, pinnedIDs: [30])
     checkEqual(pinnedLayout.tabFrames[0].frame.width, TabBarLayout.pinnedTabWidth, "pinned tab uses compact pinnedTabWidth")
     checkEqual(pinnedLayout.tabFrames[1].frame.width, TabBarLayout.idealTabWidth, "unpinned tabs use idealTabWidth")
-    checkEqual(TabBarLayout.dropIndex(forMidX: 5, restingFrames: pinnedLayout.tabFrames, draggingID: 20, pinnedIDs: [30]),
+    checkEqual(TabBarLayout.dropIndex(forMid: 5, isVertical: false, restingFrames: pinnedLayout.tabFrames, draggingID: 20, pinnedIDs: [30]),
                1, "dragging unpinned tab past pinned tab clamps after pinned prefix")
 
     // New hotkeys: super + T (app picker), super + K (quick switcher)
@@ -350,7 +347,7 @@ func runDesktabLayoutChecks() {
 
     let vBarFrame = leftSplit.barFrame!
     let vThree = TabBarLayout.compute(ids: [1, 2, 3], in: vBarFrame, position: .left,
-                                      trailingAccessoryWidth: TabBarLayout.verticalFooterHeight)
+                                      trailingAccessoryLength: TabBarLayout.verticalFooterHeight)
     check(!vThree.scrolls, "3 vertical tabs fit without scrolling")
     checkEqual(vThree.tabFrames[0].frame.minX, TabBarLayout.horizontalInset, "vertical tab inset from left")
     checkEqual(vThree.tabFrames[0].frame.width, vBarFrame.width - 2 * TabBarLayout.horizontalInset, "vertical tab spans sidebar width")
@@ -369,7 +366,7 @@ func runDesktabLayoutChecks() {
     checkEqual(vSplitBtn.maxY, vBarFrame.height - TabBarLayout.bottomInset, "vertical split button sits at bottom inset")
 
     let vMany = TabBarLayout.compute(ids: Array(1...40).map(UInt32.init), in: vBarFrame, position: .left,
-                                     trailingAccessoryWidth: TabBarLayout.verticalFooterHeight)
+                                     trailingAccessoryLength: TabBarLayout.verticalFooterHeight)
     check(vMany.scrolls, "40 vertical tabs enable vertical scrolling")
     check(vMany.contentHeight > vBarFrame.height, "overflowing vertical contentHeight exceeds sidebar height")
     let vManyPlus = TabBarLayout.newTabButtonFrame(in: vBarFrame.size, tabFrames: vMany.tabFrames,
@@ -400,4 +397,80 @@ func runDesktabLayoutChecks() {
                                                   cardSize: CGSize(width: 300, height: 220),
                                                   barPosition: .right, barFrame: rightBarFrame, visibleFrame: visible)
     checkEqual(rightCard.maxX, rightBarFrame.minX - 10, "right sidebar places preview card to the left of bar")
+}
+
+/// A split pair and the pinned section constrain each other; these cover where they meet.
+func runPinnedSplitChecks() {
+    func strip(pinned: [UInt32]) -> TabStrip {
+        var s = TabStrip()
+        for id: UInt32 in [1, 2, 3, 4] { s.insert(id, at: s.items.count) }
+        for id in pinned { s.togglePin(id: id) }
+        return s
+    }
+
+    var s = strip(pinned: [1, 2])
+    s.setSplit(left: 1, right: 3)
+    checkEqual(s.items.map(\.id), [2, 1, 3, 4], "splitting a pinned tab with an unpinned one keeps pinned tabs first")
+    checkEqual(s.pinnedCount, 2, "both pins still count after a mixed split")
+    s.move(id: 4, toIndex: 0)
+    checkEqual(s.items.map(\.id), [2, 1, 3, 4], "an unpinned tab can't be dragged ahead of pins or into the pair")
+    check(!s.swap(id: 4, toward: .left), "an unpinned tab can't jump a pair that straddles the pinned boundary")
+    checkEqual(s.split, SplitPair(leftID: 1, rightID: 3), "the mixed split survives other tabs moving")
+
+    s = strip(pinned: [])
+    s.setSplit(left: 1, right: 2)
+    s.togglePin(id: 2)
+    checkEqual(s.split, SplitPair(leftID: 1, rightID: 2), "pinning the right pane leaves both windows on their sides")
+    checkEqual(s.items.map(\.id), [2, 1, 3, 4], "the pinned half of the pair joins the pinned section")
+    s.swapSplitPanes()
+    checkEqual(s.split, SplitPair(leftID: 2, rightID: 1), "swapping a mixed pair swaps panes")
+    checkEqual(s.items.map(\.id), [2, 1, 3, 4], "swapping a mixed pair keeps pinned tabs first")
+
+    s = strip(pinned: [])
+    s.setSplit(left: 3, right: 4)
+    s.togglePin(id: 4)
+    checkEqual(s.items.map(\.id), [4, 3, 1, 2], "pinning one half brings its partner along")
+    checkEqual(s.split, SplitPair(leftID: 3, rightID: 4), "pinning one half keeps the split")
+    s.insert(9, at: 1)
+    checkEqual(s.items.map(\.id), [4, 3, 9, 1, 2], "a returning window can't land inside the pair")
+    s.togglePin(id: 4)
+    checkEqual(s.items.map(\.id), [3, 4, 9, 1, 2], "unpinning restores left-pane-first tab order")
+
+    let frames = TabBarLayout.compute(ids: [2, 1, 3, 4], in: CGRect(x: 0, y: 0, width: 1400, height: 42), position: .top,
+                                      pinnedIDs: [1, 2]).tabFrames
+    checkEqual(TabBarLayout.dropIndex(forMid: 0, isVertical: false, restingFrames: frames, draggingID: 4,
+                                      split: SplitPair(leftID: 1, rightID: 3), pinnedIDs: [1, 2]),
+               3, "drag preview keeps an unpinned tab after a straddling pair")
+    checkEqual(TabBarLayout.dropIndex(forMid: 2000, isVertical: false, restingFrames: frames, draggingID: 2,
+                                      split: SplitPair(leftID: 1, rightID: 3), pinnedIDs: [1, 2]),
+               0, "drag preview keeps a pinned tab before a straddling pair")
+}
+
+func runSplitFitChecks() {
+    let content = CGRect(x: 0, y: 0, width: 1004, height: 800)   // 1000 usable after the 4 pt gap
+    checkEqual(TabBarLayout.splitRatio(fittingLeftWidth: 300, rightWidth: 700, in: content, ratio: 0.3), nil, "windows that fit keep the ratio")
+    checkEqual(TabBarLayout.splitRatio(fittingLeftWidth: 450, rightWidth: 700, in: content, ratio: 0.3), 0.45, "a left window that won't shrink gets its width")
+    checkEqual(TabBarLayout.splitRatio(fittingLeftWidth: 700, rightWidth: 400, in: content, ratio: 0.7), 0.6, "a right window that won't shrink gets its width")
+    checkEqual(TabBarLayout.splitRatio(fittingLeftWidth: 600, rightWidth: 600, in: content, ratio: 0.5), nil, "no ratio helps when neither fits")
+
+    let visible = CGRect(x: 0, y: 33, width: 1440, height: 867)
+    for position in TabBarPosition.allCases {
+        let geometry = TabBarLayout.split(visibleFrame: visible, position: position, hasWindows: true)
+        let pane = TabBarLayout.splitPanes(in: geometry.contentFrame, ratio: 0.5).rightFrame
+        let card = TabBarLayout.paneCardFrame(pane: pane, cardSize: CGSize(width: 304, height: 420), visibleFrame: visible)
+        check(pane.contains(card), "split app picker sits inside the empty pane with the bar on \(position.rawValue)")
+    }
+}
+
+func runCommandShortcutChecks() {
+    let ctrlOpt = Hotkeys.control | Hotkeys.option
+    for superKey in [Hotkeys.command, Hotkeys.shift, Hotkeys.option, Hotkeys.control] {
+        for key in [Hotkeys.tKey, Hotkeys.kKey, Hotkeys.zeroKey, Hotkeys.leftBracketKey, Hotkeys.rightBracketKey, Hotkeys.backslashKey] {
+            checkEqual(TabHotkeys.action(keyCode: key, flags: superKey, superKey: superKey), nil, "a single-key super leaves key \(key) to the app")
+        }
+        checkEqual(TabHotkeys.action(keyCode: Hotkeys.tKey, flags: ctrlOpt, superKey: superKey), .openAppPicker, "ctrl+opt+T works with any super")
+        for arrow in [Hotkeys.up, Hotkeys.down] {
+            check(!TabHotkeys.isSuppressed(keyCode: arrow, flags: superKey, superKey: superKey), "a single-key super leaves up and down to the app")
+        }
+    }
 }

@@ -17,14 +17,28 @@ struct LaunchableApp {
 enum AppLaunchMode {
     case open
     case newWindow
-    case splitRight(leftID: UInt32?)
+    /// `newWindow` skips a window the app already has in this tab strip.
+    case splitRight(leftID: UInt32?, newWindow: Bool)
 }
 
 /// Presentation mode for `AppPickerPanel`.
 enum AppPickerMode {
     case newTab
     case splitLaunch(leftID: UInt32)
-    case quickSwitcher(tabs: [TabBarItemState])
+    case quickSwitcher(tabs: [SwitcherTab])
+}
+
+/// An open window in the quick switcher, which lists every display's tabs.
+struct SwitcherTab {
+    let item: TabBarItemState
+    let displayID: UInt32
+}
+
+/// Where the picker appears. Rects are in AX coordinates.
+enum AppPickerPlacement {
+    case besideBar(CGRect)
+    case overPane(CGRect)
+    case centered
 }
 
 /// Discovers and caches installed macOS applications and tracks recently launched apps.
@@ -173,7 +187,7 @@ final class AppCatalog {
 @MainActor
 final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
     var onSelectApp: ((LaunchableApp, AppLaunchMode) -> Void)?
-    var onSelectTab: ((UInt32, Bool) -> Void)?
+    var onSelectTab: ((SwitcherTab, Bool) -> Void)?
     var onDismiss: (() -> Void)?
     var accentColor: NSColor = .systemBlue {
         didSet {
@@ -185,8 +199,9 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
 
     private enum DisplayEntry {
         case section(String)
-        case tab(TabBarItemState)
+        case tab(SwitcherTab)
         case app(LaunchableApp)
+        case loading
     }
 
     private static let popoverWidth: CGFloat = 304
@@ -209,19 +224,20 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
     private let separator = NSView()
     private let scrollView = NSScrollView()
     private let documentView = AppPickerFlippedView()
-    private let emptyLabel = NSTextField(labelWithString: "No Matches")
+    private let emptyLabel = NSTextField(wrappingLabelWithString: "")
     private let footerSeparator = NSView()
     private let footerLabel = NSTextField(labelWithString: "")
 
     private var mode: AppPickerMode = .newTab
     private var allApps: [LaunchableApp] = []
+    private var hasLoadedApps = false
     private var displayEntries: [DisplayEntry] = []
     private var renderedViews: [(view: NSView, height: CGFloat)] = []
     private var selectableRows: [AppPickerRowView] = []
     private var selectableItems: [DisplayEntry] = []
     private var selectedIndex: Int = 0
 
-    private var anchorAX: CGRect?
+    private var placement: AppPickerPlacement = .centered
     private var barPosition: TabBarPosition = .top
     private var barFrameAX: CGRect = .zero
     private var visibleFrameAX: CGRect = .zero
@@ -279,14 +295,14 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
         scrollView.scrollerStyle = .overlay
         scrollView.documentView = documentView
 
-        emptyLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        emptyLabel.font = .systemFont(ofSize: 13, weight: .regular)
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.alignment = .center
         emptyLabel.isHidden = true
 
         footerSeparator.wantsLayer = true
-        footerLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
-        footerLabel.textColor = .tertiaryLabelColor
+        footerLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        footerLabel.textColor = .secondaryLabelColor
         footerLabel.alignment = .center
         footerLabel.lineBreakMode = .byTruncatingTail
 
@@ -307,11 +323,11 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    func show(mode: AppPickerMode, anchorAX: CGRect?, barPosition: TabBarPosition,
+    func show(mode: AppPickerMode, placement: AppPickerPlacement, barPosition: TabBarPosition,
               barFrameAX: CGRect, visibleFrameAX: CGRect, primaryHeight: CGFloat) {
         isClosing = false
         self.mode = mode
-        self.anchorAX = anchorAX
+        self.placement = placement
         self.barPosition = barPosition
         self.barFrameAX = barFrameAX
         self.visibleFrameAX = visibleFrameAX
@@ -349,6 +365,7 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
         catalog.loadApps { [weak self] apps in
             guard let self else { return }
             self.allApps = apps
+            self.hasLoadedApps = true
             self.applyFilter()
             self.repositionAndLayout()
         }
@@ -418,9 +435,8 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
 
         switch mode {
         case .quickSwitcher(let tabs):
-            let tabPairs = tabs.map { item -> (primary: String, secondary: String) in
-                let primary = item.title.isEmpty ? item.tabLabel : item.title
-                return (primary: primary, secondary: item.appName)
+            let tabPairs = tabs.map {
+                (primary: $0.item.displayTitle, secondary: $0.item.appName)
             }
             let matchedTabs = AppPickerFilter.matchingIndices(in: tabPairs, query: query).map { tabs[$0] }
             if !matchedTabs.isEmpty {
@@ -460,10 +476,13 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
             }
         }
 
+        if !hasLoadedApps { entries += Array(repeating: .loading, count: 3) }
         displayEntries = entries
         selectableItems = entries.filter {
-            if case .section = $0 { return false }
-            return true
+            switch $0 {
+            case .tab, .app: true
+            case .section, .loading: false
+            }
         }
         if selectableItems.isEmpty {
             selectedIndex = 0
@@ -486,10 +505,15 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
                 documentView.addSubview(header)
                 renderedViews.append((header, Self.sectionHeight))
 
+            case .loading:
+                let placeholder = AppPickerSkeletonRowView()
+                documentView.addSubview(placeholder)
+                renderedViews.append((placeholder, Self.appRowHeight))
+
             case .tab(let tab):
                 let idx = selectableCounter
                 selectableCounter += 1
-                let row = AppPickerRowView(tab: tab)
+                let row = AppPickerRowView(tab: tab.item)
                 row.accentColor = accentColor
                 row.isHighlightedRow = idx == selectedIndex
                 row.onHover = { [weak self] in
@@ -515,7 +539,7 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
                     self?.selectApp(app, modifiers: modifiers)
                 }
                 row.onNewWindowClick = { [weak self] in
-                    self?.selectApp(app, explicitMode: .newWindow)
+                    self?.selectApp(app, modifiers: .shift)
                 }
                 documentView.addSubview(row)
                 selectableRows.append(row)
@@ -523,11 +547,11 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
             }
         }
 
-        let hasAnyData: Bool = {
-            if case .quickSwitcher(let tabs) = mode, !tabs.isEmpty { return true }
-            return !allApps.isEmpty
-        }()
-        emptyLabel.isHidden = !selectableItems.isEmpty || !hasAnyData
+        emptyLabel.isHidden = !displayEntries.isEmpty
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        emptyLabel.stringValue = query.isEmpty
+            ? "No apps in your Applications folders.\nInstall one, then open this list again."
+            : "Nothing matches “\(query.prefix(24))\(query.count > 24 ? "…" : "")”.\nTry part of the app’s name."
     }
 
     private func moveSelection(by delta: Int) {
@@ -554,37 +578,29 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
             selectTab(tab, split: modifiers.contains(.option))
         case .app(let app):
             selectApp(app, modifiers: modifiers)
-        case .section:
+        case .section, .loading:
             break
         }
     }
 
-    private func selectTab(_ tab: TabBarItemState, split: Bool) {
+    private func selectTab(_ tab: SwitcherTab, split: Bool) {
         hide(notify: false)
-        onSelectTab?(tab.id, split)
+        onSelectTab?(tab, split)
     }
 
     private func selectApp(_ app: LaunchableApp, modifiers: NSEvent.ModifierFlags) {
+        let newWindow = modifiers.contains(.shift)
         let launchMode: AppLaunchMode
-        switch mode {
-        case .splitLaunch(let leftID):
-            launchMode = .splitRight(leftID: leftID)
-        case .newTab, .quickSwitcher:
-            if modifiers.contains(.option) {
-                launchMode = .splitRight(leftID: nil)
-            } else if modifiers.contains(.shift) {
-                launchMode = .newWindow
-            } else {
-                launchMode = .open
-            }
+        if case .splitLaunch(let leftID) = mode {
+            launchMode = .splitRight(leftID: leftID, newWindow: newWindow)
+        } else if modifiers.contains(.option) {
+            launchMode = .splitRight(leftID: nil, newWindow: newWindow)
+        } else {
+            launchMode = newWindow ? .newWindow : .open
         }
-        selectApp(app, explicitMode: launchMode)
-    }
-
-    private func selectApp(_ app: LaunchableApp, explicitMode: AppLaunchMode) {
         catalog.recordLaunch(of: app)
         hide(notify: false)
-        onSelectApp?(app, explicitMode)
+        onSelectApp?(app, launchMode)
     }
 
     // MARK: - Layout & Appearance
@@ -606,9 +622,10 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
         let panelSize = CGSize(width: panelWidth, height: panelHeight)
 
         let axFrame: CGRect
-        if let anchorAX {
+        switch placement {
+        case .besideBar(let anchor):
             axFrame = TabBarLayout.previewCardFrame(
-                anchorRect: anchorAX,
+                anchorRect: anchor,
                 cardSize: panelSize,
                 barPosition: barPosition,
                 barFrame: barFrameAX,
@@ -616,7 +633,9 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
                 spacing: 8,
                 margin: 10
             )
-        } else {
+        case .overPane(let pane):
+            axFrame = TabBarLayout.paneCardFrame(pane: pane, cardSize: panelSize, visibleFrame: visibleFrameAX)
+        case .centered:
             let x = (visibleFrameAX.midX - panelSize.width / 2).rounded()
             let idealY = visibleFrameAX.minY + max(64, (visibleFrameAX.height * 0.14).rounded())
             let maxY = max(visibleFrameAX.minY + 12, visibleFrameAX.maxY - 12 - panelSize.height)
@@ -655,7 +674,7 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
             y += item.height
         }
 
-        emptyLabel.frame = CGRect(x: p, y: listY + ((listHeight - 18) / 2).rounded(), width: innerWidth, height: 18)
+        emptyLabel.frame = CGRect(x: p, y: listY + ((listHeight - 34) / 2).rounded(), width: innerWidth, height: 34)
 
         let footerSepY = listY + listHeight + p
         footerSeparator.frame = CGRect(x: p, y: footerSepY, width: innerWidth, height: 1)
@@ -709,6 +728,17 @@ private final class AppPickerFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// Placeholder shown while the first scan for installed apps runs.
+private final class AppPickerSkeletonRowView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.quaternaryLabelColor.setFill()
+        NSBezierPath(roundedRect: CGRect(x: 8, y: 7, width: 22, height: 22), xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: CGRect(x: 39, y: 13, width: 120, height: 10), xRadius: 5, yRadius: 5).fill()
+    }
+}
+
 @MainActor
 private final class AppPickerSectionHeaderView: NSView {
     private let label = NSTextField(labelWithString: "")
@@ -716,8 +746,8 @@ private final class AppPickerSectionHeaderView: NSView {
     init(title: String) {
         super.init(frame: .zero)
         label.stringValue = title.uppercased()
-        label.font = .systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = .tertiaryLabelColor
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .secondaryLabelColor
         addSubview(label)
     }
 
@@ -747,6 +777,7 @@ private final class AppPickerRowView: NSView {
     private let newWindowPill = NSView()
     private let newWindowIcon = NSImageView()
     private let showsStatusDot: Bool
+    private let marksActiveTab: Bool
     private let supportsNewWindowButton: Bool
     private var isPressed = false
     private var isNewWindowHovered = false
@@ -755,24 +786,31 @@ private final class AppPickerRowView: NSView {
 
     init(app: LaunchableApp) {
         self.showsStatusDot = app.isRunning
+        self.marksActiveTab = false
         self.supportsNewWindowButton = app.isRunning
         super.init(frame: .zero)
         setupCommon(icon: app.icon, primary: app.name, secondary: "")
+        if app.isRunning { setAccessibilityValue("running") }
     }
 
     init(tab: TabBarItemState) {
         self.showsStatusDot = tab.isActive
+        self.marksActiveTab = tab.isActive
         self.supportsNewWindowButton = false
         super.init(frame: .zero)
-        let primary = tab.title.isEmpty ? tab.tabLabel : tab.title
+        let primary = tab.displayTitle
         let secondary = (!tab.appName.isEmpty && tab.appName != primary) ? tab.appName : ""
         setupCommon(icon: tab.appIcon, primary: primary, secondary: secondary)
+        if tab.isActive { setAccessibilityValue("active tab") }
     }
 
     private func setupCommon(icon: NSImage?, primary: String, secondary: String) {
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(secondary.isEmpty ? primary : "\(primary), \(secondary)")
 
         iconView.image = icon
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -821,6 +859,11 @@ private final class AppPickerRowView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?([])
+        return true
+    }
 
     private var showsNewWindowPill: Bool {
         supportsNewWindowButton && isHighlightedRow
@@ -910,7 +953,8 @@ private final class AppPickerRowView: NSView {
                 layer?.backgroundColor = NSColor.clear.cgColor
                 titleLabel.font = .systemFont(ofSize: 13, weight: .regular)
             }
-            statusDot.layer?.backgroundColor = accentColor.withAlphaComponent(0.85).cgColor
+            // Accent marks the active tab; a running app is only information.
+            statusDot.layer?.backgroundColor = (marksActiveTab ? accentColor : .secondaryLabelColor).withAlphaComponent(0.85).cgColor
 
             if isNewWindowPressed {
                 newWindowPill.layer?.backgroundColor = accentColor.withAlphaComponent(0.35).cgColor

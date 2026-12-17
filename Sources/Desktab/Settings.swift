@@ -19,6 +19,8 @@ final class Settings: ObservableObject {
             case .controlOption: [.maskControl, .maskAlternate]
             }
         }
+        /// Key symbols alone, such as `⌃⌥`.
+        var symbols: String { String(label.prefix { $0 != " " }) }
         var label: String {
             switch self {
             case .option: "⌥ Option"
