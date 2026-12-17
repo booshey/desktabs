@@ -91,6 +91,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ctrl.onSwipeBegan = { [weak tabBar] in
             tabBar?.hidePreview()
         }
+        ctrl.onOpenAppPicker = { [weak tabBar] displayID in
+            tabBar?.openAppPicker(onDisplay: displayID)
+        }
+        ctrl.onLaunchFailed = { [weak self] failure in
+            self?.showLaunchFailure(failure)
+        }
+        ctrl.onOpenQuickSwitcher = { [weak tabBar] displayID in
+            tabBar?.openQuickSwitcher(onDisplay: displayID)
+        }
 
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
             _ = ctrl?.select(windowID: windowID, onDisplay: displayID)
@@ -103,6 +112,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         tabBar.onKeyAction = { [weak ctrl] action, displayID in
             _ = ctrl?.handleBarKey(action, onDisplay: displayID)
+        }
+        tabBar.onSplitCommand = { [weak ctrl] command, displayID in
+            ctrl?.performSplit(command, onDisplay: displayID)
+        }
+        tabBar.onOpenApp = { [weak ctrl] url, mode, displayID in
+            ctrl?.openApp(at: url, mode: mode, onDisplay: displayID)
+        }
+        tabBar.onTogglePin = { [weak ctrl] windowID, displayID in
+            _ = ctrl?.togglePin(windowID: windowID, onDisplay: displayID)
         }
         tabBar.titleLookup = { [weak ctrl] windowID in
             ctrl?.windowTitle(for: windowID)
@@ -139,6 +157,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                           object: nil, queue: .main) { [weak eventTap] _ in
             MainActor.assumeIsolated { eventTap?.restartTouches() }
         }
+        // The display can sleep and lock without the Mac sleeping, and then didWake never comes.
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak ctrl] _ in
+                MainActor.assumeIsolated { ctrl?.displaysChanged() }
+            }
+        }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"),
+                                                            object: nil, queue: .main) { [weak ctrl] _ in
+            MainActor.assumeIsolated { ctrl?.displaysChanged() }
+        }
 
         settings.objectWillChange
             .receive(on: RunLoop.main)
@@ -146,6 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
 
         applySettings()
+    }
+
+    private func showLaunchFailure(_ failure: LaunchFailure) {
+        let name = failure.url.deletingPathExtension().lastPathComponent
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "macOS couldn’t open “\(name)”"
+        alert.informativeText = "\(failure.reason)\n\nIf it keeps failing, open \(name) from Finder to see whether it needs an update or permission."
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            controller?.openApp(at: failure.url, mode: failure.mode, onDisplay: failure.displayID)
+        }
     }
 
     private func applySettings() {

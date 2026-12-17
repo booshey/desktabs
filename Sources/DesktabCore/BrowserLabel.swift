@@ -265,8 +265,46 @@ public enum BrowserLabel {
                 s = clean(String(s.dropFirst(prefix.count)))
             }
         }
+        s = unwrapParenthesizedProfile(s)
         guard !s.isEmpty, !genericProfilePlaceholders.contains(s.lowercased()) else { return nil }
         return s
+    }
+
+    /// Unwraps Chromium's `"Name (Profile)"` format (account name + local profile name in parentheses)
+    /// to just `"Profile"`. If the parenthetical is a generic placeholder (e.g. `"Work (Profile)"`),
+    /// strips the parenthetical and keeps `"Work"` instead.
+    private static func unwrapParenthesizedProfile(_ s: String) -> String {
+        guard s.hasSuffix(")") else { return s }
+        let closeIdx = s.index(before: s.endIndex)
+        var depth = 0
+        var openIdx: String.Index?
+        var idx = closeIdx
+        while true {
+            let ch = s[idx]
+            if ch == ")" {
+                depth += 1
+            } else if ch == "(" {
+                depth -= 1
+                if depth == 0 {
+                    openIdx = idx
+                    break
+                }
+            }
+            if idx == s.startIndex { break }
+            idx = s.index(before: idx)
+        }
+        guard let openIdx, openIdx > s.startIndex else { return s }
+        let beforeOpen = s.index(before: openIdx)
+        guard s[beforeOpen] == " " else { return s }
+
+        let outer = clean(String(s[..<beforeOpen]))
+        let inner = clean(String(s[s.index(after: openIdx)..<closeIdx]))
+        guard !outer.isEmpty, !inner.isEmpty else { return s }
+
+        if genericProfilePlaceholders.contains(inner.lowercased()) {
+            return outer
+        }
+        return inner
     }
 
     private static func clean(_ s: String) -> String {

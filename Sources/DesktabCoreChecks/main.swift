@@ -1,6 +1,9 @@
 import Foundation
 
 runDesktabLayoutChecks()
+runPinnedSplitChecks()
+runSplitFitChecks()
+runCommandShortcutChecks()
 runBrowserLabelChecks()
 runDisplaysChecks()
 runSwipeTrackerChecks()
@@ -9,7 +12,9 @@ runFightGuardChecks()
 runRetryBudgetChecks()
 runWindowRehomeChecks()
 runSpaceEntriesChecks()
+runScreenStateChecks()
 runEnhancedUISuspensionChecks()
+runBadgeLabelChecks()
 
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
