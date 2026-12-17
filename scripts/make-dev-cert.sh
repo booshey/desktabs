@@ -1,8 +1,8 @@
 #!/bin/bash
-# One-time: create a self-signed "Desktab Dev" code-signing identity so the Accessibility grant survives rebuilds.
+# One-time: create a self-signed "Desktab" code-signing identity so the Accessibility grant survives rebuilds.
 set -euo pipefail
-NAME="Desktab Dev"
-if security find-identity -v -p codesigning | grep -q "$NAME"; then
+NAME="Desktab"
+if security find-identity -v -p codesigning | grep -q "\"$NAME\""; then
   echo "\"$NAME\" identity already exists."; exit 0
 fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT

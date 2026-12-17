@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release (e.g. v0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Build the tag itself, even when dispatched from a branch. A tag that doesn't exist fails here.
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0 # bundle.sh counts commits for the build number
+
+      - name: Run core unit checks
+        run: swift run DesktabCoreChecks
+
+      - name: Package macOS release (.dmg and .zip)
+        env:
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+        run: ./scripts/package-release.sh "$TAG"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Desktab ${{ env.TAG }}
+          # v0.2.0-beta.1 and the like must not become the "latest" release the app offers to everyone.
+          prerelease: ${{ contains(env.TAG, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/Desktab-${{ env.TAG }}.dmg
+            dist/Desktab-${{ env.TAG }}.zip
+            dist/SHA256SUMS.txt

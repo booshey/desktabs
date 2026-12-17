@@ -7,11 +7,12 @@ import SwiftUI
 let log = Logger(subsystem: "dev.tanner.desktab", category: "app")
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var statusItem: NSStatusItem!
     private let grantItem = NSMenuItem(title: "Grant Accessibility…", action: #selector(grantAccessibility), keyEquivalent: "")
     private let grantSeparator = NSMenuItem.separator()
     private let toggleItem = NSMenuItem(title: "Desktab Active", action: #selector(toggleEnabled), keyEquivalent: "")
+    private let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
 
     private let settings = Settings()
     private let diagnostics = Diagnostics()
@@ -19,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let feedback = Feedback()
     private let tabBar = TabBarController()
     private let multitouchWatcher = MultitouchDeviceWatcher()
+    private let updateChecker = UpdateChecker()
 
     private var controller: DesktabController?
     private var tap: EventTapService?
@@ -36,10 +38,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(updateItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Desktab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
         statusItem.menu = menu
+        updateChecker.onCheckingChanged = { [weak self] in
+            guard let self else { return }
+            updateItem.title = updateChecker.isChecking ? "Checking for Updates…" : "Check for Updates…"
+            updateItem.menu?.update()
+        }
 
         updateMenuState()
 
@@ -221,12 +229,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Menu actions
 
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem !== updateItem || !updateChecker.isChecking
+    }
+
     @objc private func grantAccessibility() {
         PermissionsOnboarding.openSettings()
     }
 
     @objc private func toggleEnabled() {
         settings.enabled.toggle()
+    }
+
+    @objc private func checkForUpdates() {
+        updateChecker.checkForUpdates()
     }
 
     @objc private func openSettings() {
