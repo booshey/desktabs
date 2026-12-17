@@ -92,8 +92,8 @@ func runReleaseVersionChecks() {
         tagName: "v0.2.0",
         htmlURL: html,
         assets: [
-            GitHubReleaseAsset(name: "Desktab-v0.2.0.zip", size: 1000, browserDownloadURL: zip),
-            GitHubReleaseAsset(name: "Desktab-v0.2.0.dmg", size: 1200, browserDownloadURL: dmg),
+            GitHubReleaseAsset(name: "Desktab-v0.2.0.zip", browserDownloadURL: zip),
+            GitHubReleaseAsset(name: "Desktab-v0.2.0.dmg", browserDownloadURL: dmg),
         ]
     )
     checkEqual(releaseWithBoth.preferredDownloadURL, dmg, "prefers dmg over zip")
@@ -101,7 +101,7 @@ func runReleaseVersionChecks() {
     let releaseZipOnly = GitHubRelease(
         tagName: "v0.2.0",
         htmlURL: html,
-        assets: [GitHubReleaseAsset(name: "Desktab-v0.2.0.zip", size: 1000, browserDownloadURL: zip)]
+        assets: [GitHubReleaseAsset(name: "Desktab-v0.2.0.zip", browserDownloadURL: zip)]
     )
     checkEqual(releaseZipOnly.preferredDownloadURL, zip, "falls back to zip when no dmg")
 
@@ -115,7 +115,40 @@ func runReleaseVersionChecks() {
     )
     checkEqual(
         UpdateCheckOutcome.evaluate(currentVersionString: "0.2.0", release: releaseWithBoth),
-        .upToDate(current: ReleaseVersion("0.2.0")!, latest: ReleaseVersion("0.2.0")!),
+        .upToDate(current: ReleaseVersion("0.2.0")!),
         "flags matching version as upToDate"
     )
+}
+
+func runUpdateResponseChecks() {
+    func result(_ status: Int, _ body: String, current: String = "0.1") -> Result<UpdateCheckOutcome, UpdateCheckFailure> {
+        UpdateCheckOutcome.evaluate(currentVersionString: current, statusCode: status, body: Data(body.utf8))
+    }
+    func releaseJSON(tag: String) -> String {
+        """
+        {"tag_name": "\(tag)", "html_url": "https://github.com/booshey/desktab/releases/tag/\(tag)", "body": null,
+         "assets": [{"name": "Desktab.dmg", "browser_download_url": "https://example.com/Desktab.dmg"}]}
+        """
+    }
+
+    let release = GitHubRelease(
+        tagName: "v0.2.0",
+        htmlURL: URL(string: "https://github.com/booshey/desktab/releases/tag/v0.2.0")!,
+        assets: [GitHubReleaseAsset(name: "Desktab.dmg", browserDownloadURL: URL(string: "https://example.com/Desktab.dmg")!)]
+    )
+    checkEqual(result(200, releaseJSON(tag: "v0.2.0")),
+               .success(.updateAvailable(release, current: ReleaseVersion("0.1")!, latest: ReleaseVersion("0.2.0")!)),
+               "newer release in response is offered")
+    checkEqual(result(200, releaseJSON(tag: "v0.2.0"), current: "0.2.0"),
+               .success(.upToDate(current: ReleaseVersion("0.2.0")!)), "same release in response is up to date")
+
+    // GitHub answers 404 both when nothing is released and when the repo is private.
+    checkEqual(result(404, #"{"message": "Not Found"}"#), .failure(.noPublicRelease), "404 is no public release")
+    checkEqual(result(503, ""), .failure(.httpStatus(503)), "server error keeps its status")
+    checkEqual(result(200, "<html>"), .failure(.unreadableResponse), "non-JSON reply is unreadable")
+    checkEqual(result(200, releaseJSON(tag: "vnext")), .failure(.incomparable(current: "0.1", tag: "vnext")),
+               "unparseable tag is reported with both versions")
+    check(UpdateCheckFailure.httpStatus(503).message.contains("503"), "status failure message names the status")
+    check(UpdateCheckFailure.incomparable(current: "0.1", tag: "vnext").message.contains("vnext"),
+          "incomparable failure message names the tag")
 }

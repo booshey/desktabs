@@ -14,8 +14,8 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Desktab Debug" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Desktab Debug" "$PLIST" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Desktab Debug" "$PLIST"
-if security find-identity -v -p codesigning | grep -q "Desktab Dev"; then
-  codesign --force --sign "Desktab Dev" "$APP"
+if security find-identity -v -p codesigning | grep -q '"Desktab"'; then
+  codesign --force --sign "Desktab" "$APP"
 elif security find-identity -v -p codesigning | grep -q "SwipeTile Dev"; then
   codesign --force --sign "SwipeTile Dev" "$APP"
 else

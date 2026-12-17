@@ -1,26 +1,20 @@
 #!/bin/bash
 # Build and package Desktab.app as a drag-to-Applications .dmg, .zip, and SHA256SUMS.txt.
 # Usage: ./scripts/package-release.sh [tag]   (e.g. ./scripts/package-release.sh v0.2.0)
+# Without a tag, uses the one on the current commit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TAG="${1:-$(git describe --tags --exact-match 2>/dev/null || echo "v0.1.0")}"
-VERSION="${TAG#v}"
-
-./scripts/bundle.sh
-
-APP="build/Desktab.app"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
-
-# Re-sign after updating Info.plist so the signature covers the stamped version.
-if [ -n "${SIGN_IDENTITY:-}" ]; then
-  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
-elif security find-identity -v -p codesigning | grep -q "Desktab Dev"; then
-  codesign --force --sign "Desktab Dev" "$APP"
-else
-  codesign --force --sign - "$APP"
+TAG="${1:-$(git describe --tags --exact-match 2>/dev/null || true)}"
+# The app has to be able to compare this with its own version (see ReleaseVersion.swift).
+if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,2}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+  echo "error: \"$TAG\" is not a release tag; use one like v0.2.0 or v0.2.0-beta.1" >&2
+  exit 1
 fi
 
+./scripts/bundle.sh "${TAG#v}"
+
+APP="build/Desktab.app"
 DIST="dist"
 STAGE="build/dmg-stage"
 DMG_PATH="$DIST/Desktab-$TAG.dmg"

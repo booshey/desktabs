@@ -40,6 +40,10 @@ open build/Desktab.app
 
 The app icon is drawn in `Resources/AppIcon/` (`AppIcon-small.svg` is used at 16 and 32 pt). After editing either SVG, rebuild `Resources/AppIcon.icns` with `swift scripts/make-icon.swift`.
 
+## Releasing
+
+Push a tag like `v0.2.0`, and the Release workflow builds the app for Apple Silicon and Intel and publishes a `.dmg` and `.zip` on GitHub. Tags with a suffix, like `v0.2.0-beta.1`, are published as prereleases, which **Check for Updates…** doesn't offer. To package a build locally, run `./scripts/package-release.sh v0.2.0`; the files go in `dist/`.
+
 ## Permissions
 
 - **Accessibility** (required) — Used to observe, arrange, focus, and switch windows and intercept Desktab shortcuts.

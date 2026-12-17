@@ -24,4 +24,5 @@ jobs:
         run: swift build --product Desktab
 
       - name: Validate shell scripts
-        run: bash -n scripts/bundle.sh scripts/bundle-debug.sh scripts/package-release.sh
+        # One at a time: bash -n only reads its first file.
+        run: for script in scripts/*.sh; do bash -n "$script"; done
