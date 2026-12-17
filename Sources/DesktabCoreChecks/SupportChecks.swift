@@ -75,3 +75,47 @@ func runScreenStateChecks() {
     check(ScreenState(isLocked: false, displaysAsleep: [true, false]).isUsable, "one of two displays awake: usable")
     check(!ScreenState(isLocked: false, displaysAsleep: []).isUsable, "no display attached: not usable")
 }
+
+func runReleaseVersionChecks() {
+    checkEqual(ReleaseVersion("0.1"), ReleaseVersion("v0.1.0"), "leading v and trailing zero normalize equal")
+    check(ReleaseVersion("0.1")! < ReleaseVersion("v0.1.1")!, "patch bump is newer")
+    check(ReleaseVersion("v0.1.9")! < ReleaseVersion("v0.2.0")!, "minor bump is newer")
+    check(ReleaseVersion("1.0.0-beta.1")! < ReleaseVersion("1.0.0")!, "prerelease sorts before stable")
+    check(ReleaseVersion("") == nil, "empty version is invalid")
+    check(ReleaseVersion("v1.x") == nil, "non-numeric segment is invalid")
+
+    let html = URL(string: "https://github.com/booshey/desktab/releases/tag/v0.2.0")!
+    let zip = URL(string: "https://github.com/booshey/desktab/releases/download/v0.2.0/Desktab-v0.2.0.zip")!
+    let dmg = URL(string: "https://github.com/booshey/desktab/releases/download/v0.2.0/Desktab-v0.2.0.dmg")!
+
+    let releaseWithBoth = GitHubRelease(
+        tagName: "v0.2.0",
+        htmlURL: html,
+        assets: [
+            GitHubReleaseAsset(name: "Desktab-v0.2.0.zip", size: 1000, browserDownloadURL: zip),
+            GitHubReleaseAsset(name: "Desktab-v0.2.0.dmg", size: 1200, browserDownloadURL: dmg),
+        ]
+    )
+    checkEqual(releaseWithBoth.preferredDownloadURL, dmg, "prefers dmg over zip")
+
+    let releaseZipOnly = GitHubRelease(
+        tagName: "v0.2.0",
+        htmlURL: html,
+        assets: [GitHubReleaseAsset(name: "Desktab-v0.2.0.zip", size: 1000, browserDownloadURL: zip)]
+    )
+    checkEqual(releaseZipOnly.preferredDownloadURL, zip, "falls back to zip when no dmg")
+
+    let releaseNoAssets = GitHubRelease(tagName: "v0.2.0", htmlURL: html)
+    checkEqual(releaseNoAssets.preferredDownloadURL, html, "falls back to release html when no assets")
+
+    checkEqual(
+        UpdateCheckOutcome.evaluate(currentVersionString: "0.1", release: releaseWithBoth),
+        .updateAvailable(releaseWithBoth, current: ReleaseVersion("0.1")!, latest: ReleaseVersion("0.2.0")!),
+        "flags newer GitHub release as updateAvailable"
+    )
+    checkEqual(
+        UpdateCheckOutcome.evaluate(currentVersionString: "0.2.0", release: releaseWithBoth),
+        .upToDate(current: ReleaseVersion("0.2.0")!, latest: ReleaseVersion("0.2.0")!),
+        "flags matching version as upToDate"
+    )
+}

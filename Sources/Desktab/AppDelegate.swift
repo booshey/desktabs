@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let feedback = Feedback()
     private let tabBar = TabBarController()
     private let multitouchWatcher = MultitouchDeviceWatcher()
+    private let updateChecker = UpdateChecker()
 
     private var controller: DesktabController?
     private var tap: EventTapService?
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(toggleItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Desktab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
@@ -227,6 +229,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleEnabled() {
         settings.enabled.toggle()
+    }
+
+    @objc private func checkForUpdates() {
+        updateChecker.checkForUpdates()
     }
 
     @objc private func openSettings() {
