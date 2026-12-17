@@ -157,6 +157,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                           object: nil, queue: .main) { [weak eventTap] _ in
             MainActor.assumeIsolated { eventTap?.restartTouches() }
         }
+        // The display can sleep and lock without the Mac sleeping, and then didWake never comes.
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak ctrl] _ in
+                MainActor.assumeIsolated { ctrl?.displaysChanged() }
+            }
+        }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"),
+                                                            object: nil, queue: .main) { [weak ctrl] _ in
+            MainActor.assumeIsolated { ctrl?.displaysChanged() }
+        }
 
         settings.objectWillChange
             .receive(on: RunLoop.main)

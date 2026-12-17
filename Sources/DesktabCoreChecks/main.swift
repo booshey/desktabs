@@ -12,6 +12,7 @@ runFightGuardChecks()
 runRetryBudgetChecks()
 runWindowRehomeChecks()
 runSpaceEntriesChecks()
+runScreenStateChecks()
 runEnhancedUISuspensionChecks()
 runBadgeLabelChecks()
 

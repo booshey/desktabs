@@ -95,6 +95,8 @@ final class DesktabController {
     private var suppressingFocusPartner = false
 
     private(set) var isOn = false
+    /// Set while the screen is locked or asleep: tabs and the frame stay as they were until it's back.
+    private var isHolding = false
 
     /// Whether the focused window belongs to a Desktab tab group (for the event tap).
     var onKeyTarget: ((Bool) -> Void)?
@@ -170,17 +172,32 @@ final class DesktabController {
         }
     }
 
+    /// Also called when the screen wakes or unlocks. The follow-up covers state that settles just after.
     func displaysChanged() {
         guard isOn else { return }
+        syncDisplays()
+        displaysFollowUp?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.syncDisplays() } }
+        displaysFollowUp = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    private func syncDisplays() {
+        guard isOn, canReadDesktop() else { return }
         let displays = ScreenModel.current()
         for (key, group) in groups where !displays.contains(where: { $0.id == key.display }) {
             for item in group.items { leave(item.id) }
         }
         sync(force: true)
-        displaysFollowUp?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.sync(force: true) } }
-        displaysFollowUp = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    private func canReadDesktop() -> Bool {
+        let usable = ScreenModel.state().isUsable
+        if isHolding == usable {
+            isHolding = !usable
+            log.notice("\(usable ? "screen is back; checking windows again" : "screen locked or asleep; keeping tabs as they are", privacy: .public)")
+        }
+        return usable
     }
 
     func mouseUp() {
@@ -943,7 +960,7 @@ final class DesktabController {
 
     private func settle() {
         settleWork = nil
-        guard isOn, !unsettled.isEmpty else { return }
+        guard isOn, !unsettled.isEmpty, canReadDesktop() else { return }
         if windows.isApplyingGroup || Self.leftButtonDown { scheduleSettle(); return }
         let ids = unsettled, byUser = userMoved, notCounted = uncounted
         unsettled = []; userMoved = []; uncounted = []
@@ -1049,9 +1066,9 @@ final class DesktabController {
 
     private func sync(force: Bool = false) {
         syncScheduled = false
+        guard isOn, canReadDesktop() else { return }
         let afterWindowsChanged = windowsChangedPending
         windowsChangedPending = false
-        guard isOn else { return }
         let showing = showingDisplays(), displays = ScreenModel.current()
         let groupsBefore = groups, membersBefore = members.mapValues(\.group)
         let (eligible, unread) = WindowWatcher.eligibleWindowsReport()
@@ -1182,6 +1199,7 @@ final class DesktabController {
     }
 
     private func apply(forcePlacement: Bool) {
+        guard canReadDesktop() else { return }
         let displays = ScreenModel.current()
         let position = barPosition()
         appliedBarPosition = position
@@ -1366,6 +1384,7 @@ final class DesktabController {
     private func emitBarUpdate(displays: [Display], position: TabBarPosition, refreshMetadata: Bool) {
         guard let onBarUpdate else { return }
         guard isOn else { onBarUpdate([:]); return }
+        guard canReadDesktop() else { return }
         var result: [UInt32: TabBarDisplayState] = [:]
         for display in displays {
             guard let space = Spaces.current(on: display.id) else { continue }

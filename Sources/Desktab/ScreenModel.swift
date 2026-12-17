@@ -3,6 +3,15 @@ import DesktabCore
 
 @MainActor
 enum ScreenModel {
+    /// Read live rather than tracked from notifications, so it is right whichever of sleep and lock lands first.
+    static func state() -> ScreenState {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count)
+        return ScreenState(isLocked: session?["CGSSessionScreenIsLocked"] as? Bool ?? false,
+                           displaysAsleep: ids.prefix(Int(count)).map { CGDisplayIsAsleep($0) != 0 })
+    }
+
     /// All screens in AX coordinates.
     static func current() -> [Display] {
         let screens = NSScreen.screens

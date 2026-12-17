@@ -67,3 +67,11 @@ func runBadgeLabelChecks() {
     check(BadgeLabel.hasBadge(for: "•"), "bullet has badge")
     check(BadgeLabel.hasBadge(for: "!"), "non-numeric label has badge")
 }
+
+func runScreenStateChecks() {
+    check(ScreenState(isLocked: false, displaysAsleep: [false]).isUsable, "unlocked with the display on: usable")
+    check(!ScreenState(isLocked: true, displaysAsleep: [false]).isUsable, "locked with the display on: not usable")
+    check(!ScreenState(isLocked: false, displaysAsleep: [true]).isUsable, "display asleep before the lock lands: not usable")
+    check(ScreenState(isLocked: false, displaysAsleep: [true, false]).isUsable, "one of two displays awake: usable")
+    check(!ScreenState(isLocked: false, displaysAsleep: []).isUsable, "no display attached: not usable")
+}
