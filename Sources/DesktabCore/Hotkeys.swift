@@ -16,6 +16,13 @@ public enum Hotkeys {
     public static let enterKey: Int64 = 76
     public static let spaceKey: Int64 = 49
     public static let escapeKey: Int64 = 53
+    public static let backslashKey: Int64 = 42
+    public static let leftBracketKey: Int64 = 33
+    public static let rightBracketKey: Int64 = 30
+    public static let zeroKey: Int64 = 29
+    public static let tKey: Int64 = 17
+    public static let kKey: Int64 = 40
+    public static let nKey: Int64 = 45
 
     /// True when a recorded shortcut (key code and ⌃⌥⇧⌘ flags, raw) matches the pressed key.
     public static func matches(keyCode: Int64, flags: UInt64, shortcut: (keyCode: Int64, flags: UInt64)?) -> Bool {

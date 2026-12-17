@@ -165,6 +165,11 @@ final class EventTapService: @unchecked Sendable {
         }
         guard s.enabled, let onTabHotkey else { return false }
 
+        // Swallow super + ↑ / ↓ so window-tiling shortcuts don't fight Desktab while active.
+        if TabHotkeys.isSuppressed(keyCode: keyCode, flags: flags, superKey: s.hotkeyModifier) {
+            return true
+        }
+
         // Native ⌃← / ⌃→ always switch window tabs instead of desktops while Desktab is active.
         if let action = TabHotkeys.ctrlArrow(keyCode: keyCode, flags: flags) {
             DispatchQueue.main.async { MainActor.assumeIsolated { onTabHotkey(action) } }

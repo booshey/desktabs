@@ -9,6 +9,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c debug --show-bin-path)/Desktab" "$APP/Contents/MacOS/Desktab"
 cp Resources/Info.plist "$PLIST"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.tanner.desktab.debug" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Desktab Debug" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Desktab Debug" "$PLIST" 2>/dev/null \

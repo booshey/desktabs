@@ -57,3 +57,13 @@ func runEnhancedUISuspensionChecks() {
                [], "ignores relaunched process")
     checkEqual(EnhancedUIRecord.decode(EnhancedUIRecord.encode([firefox])), [firefox], "round-trips JSON")
 }
+
+func runBadgeLabelChecks() {
+    check(!BadgeLabel.hasBadge(for: nil), "nil status has no badge")
+    check(!BadgeLabel.hasBadge(for: "   "), "blank status has no badge")
+    check(!BadgeLabel.hasBadge(for: "0"), "zero count has no badge")
+    check(BadgeLabel.hasBadge(for: "3"), "positive integer has badge")
+    check(BadgeLabel.hasBadge(for: "142"), "large integer has badge")
+    check(BadgeLabel.hasBadge(for: "•"), "bullet has badge")
+    check(BadgeLabel.hasBadge(for: "!"), "non-numeric label has badge")
+}

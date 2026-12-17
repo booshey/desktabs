@@ -91,6 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ctrl.onSwipeBegan = { [weak tabBar] in
             tabBar?.hidePreview()
         }
+        ctrl.onOpenAppPicker = { [weak tabBar] displayID in
+            tabBar?.openAppPicker(onDisplay: displayID)
+        }
+        ctrl.onOpenQuickSwitcher = { [weak tabBar] displayID in
+            tabBar?.openQuickSwitcher(onDisplay: displayID)
+        }
 
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
             _ = ctrl?.select(windowID: windowID, onDisplay: displayID)
@@ -103,6 +109,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         tabBar.onKeyAction = { [weak ctrl] action, displayID in
             _ = ctrl?.handleBarKey(action, onDisplay: displayID)
+        }
+        tabBar.onToggleSplit = { [weak ctrl] displayID in
+            _ = ctrl?.toggleSplit(onDisplay: displayID)
+        }
+        tabBar.onBeginSplitPicker = { [weak ctrl] windowID, displayID in
+            _ = ctrl?.beginSplitPicker(windowID: windowID, onDisplay: displayID)
+        }
+        tabBar.onCompleteSplitPicker = { [weak ctrl] rightWindowID, displayID in
+            _ = ctrl?.completeSplitPicker(rightWindowID: rightWindowID, onDisplay: displayID)
+        }
+        tabBar.onCancelSplitPicker = { [weak ctrl] displayID in
+            _ = ctrl?.cancelSplitPicker(onDisplay: displayID)
+        }
+        tabBar.onSplitWindow = { [weak ctrl] windowID, side, displayID in
+            _ = ctrl?.split(windowID: windowID, side: side, onDisplay: displayID)
+        }
+        tabBar.onUnsplit = { [weak ctrl] displayID in
+            _ = ctrl?.unsplit(onDisplay: displayID)
+        }
+        tabBar.onSwapSplit = { [weak ctrl] displayID in
+            _ = ctrl?.swapSplitPanes(onDisplay: displayID)
+        }
+        tabBar.onResetSplit = { [weak ctrl] displayID in
+            _ = ctrl?.resetSplitRatio(onDisplay: displayID)
+        }
+        tabBar.onResizeSplit = { [weak ctrl] displayID, ratio, finished in
+            ctrl?.resizeSplit(onDisplay: displayID, ratio: ratio, finished: finished)
+        }
+        tabBar.onOpenApp = { [weak ctrl] url, mode, displayID in
+            ctrl?.openApp(at: url, mode: mode, onDisplay: displayID)
+        }
+        tabBar.onTogglePin = { [weak ctrl] windowID, displayID in
+            _ = ctrl?.togglePin(windowID: windowID, onDisplay: displayID)
         }
         tabBar.titleLookup = { [weak ctrl] windowID in
             ctrl?.windowTitle(for: windowID)

@@ -18,6 +18,18 @@ func runBrowserLabelChecks() {
                                      windowTitle: "GitHub - Google Chrome - Work", activeTabTitle: "GitHub"),
                "Work", "unnamed multi-profile Chrome shows profile from title")
     checkEqual(BrowserLabel.tabLabel(bundleID: "com.google.Chrome", appName: "Google Chrome",
+                                     windowTitle: "GitHub - Google Chrome - Tanner (Work)", activeTabTitle: "GitHub"),
+               "Work", "Chrome 'Name (Profile)' in title shows just the profile name")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "com.google.Chrome", appName: "Google Chrome",
+                                     windowTitle: "GitHub", activeTabTitle: "GitHub", axProfileLabel: "Tanner (Personal)"),
+               "Personal", "Chrome 'Name (Profile)' in AX label shows just the profile name")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "com.google.Chrome", appName: "Google Chrome",
+                                     windowTitle: "GitHub", activeTabTitle: "GitHub", axProfileLabel: "Work (Profile)"),
+               "Work", "Chrome generic '(Profile)' suffix keeps the leading profile name")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "com.google.Chrome", appName: "Google Chrome",
+                                     windowTitle: "GitHub", activeTabTitle: "GitHub", axProfileLabel: "You (Profile)"),
+               "Google Chrome", "Chrome 'You (Profile)' falls back to app name")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "com.google.Chrome", appName: "Google Chrome",
                                      windowTitle: "YouTube", activeTabTitle: "YouTube - Audio playing", axProfileLabel: "Personal"),
                "Personal", "unnamed Chrome matching tab prefix shows AX profile label")
     checkEqual(BrowserLabel.tabLabel(bundleID: "com.google.Chrome", appName: "Google Chrome",

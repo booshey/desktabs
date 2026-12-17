@@ -2,7 +2,7 @@
 
 Your desktop, tabbed like a browser.
 
-Desktab wraps every open window on your macOS desktop inside a padded Liquid Glass parent frame with a floating pill tab bar at the top or bottom—giving your entire workspace a single, focused browser-tabs experience.
+Desktab wraps every open window on your macOS desktop inside a padded Liquid Glass parent frame with a floating pill tab bar at the top, bottom, left, or right—giving your entire workspace a single, focused browser-tabs experience.
 
 ## Features
 
@@ -12,7 +12,7 @@ Desktab wraps every open window on your macOS desktop inside a padded Liquid Gla
 - **Drag to reorder & close to quit** — Drag tabs left or right to rearrange them; click `×` to close a window or quit single-window apps (including bundled helper processes).
 - **Fast keyboard & trackpad switching**:
   - `⌃←` / `⌃→` switches window tabs instead of switching macOS Spaces while Desktab is active
-  - `super + ← / →` switches tabs, `super + ⇧ + ← / →` reorders or moves across displays, `super + 1–9` jumps to a tab (`9` = last tab)
+  - `super + ← / →` reorders the active tab or moves it across displays, `super + 1–9` jumps to a tab (`9` = last tab)
   - 3- or 4-finger horizontal trackpad swipe switches tabs without triggering macOS desktop switching
   - Click the tab bar background to navigate tabs directly with plain `←` / `→`, `1–9`, `Return`, and `Esc`
 - **Non-destructive** — Turning Desktab off or quitting restores every wrapped window back to its original frame.
@@ -30,6 +30,8 @@ swift run DesktabCoreChecks
 ./scripts/bundle.sh
 open build/Desktab.app
 ```
+
+The app icon is drawn in `Resources/AppIcon/` (`AppIcon-small.svg` is used at 16 and 32 pt). After editing either SVG, rebuild `Resources/AppIcon.icns` with `swift scripts/make-icon.swift`.
 
 ## Permissions
 
