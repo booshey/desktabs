@@ -102,7 +102,8 @@ public enum BrowserLabel {
 
     /// Computes the tab label for a window in the Desktab tab bar.
     public static func tabLabel(bundleID: String?, appName: String, windowTitle: String,
-                                activeTabTitle: String? = nil, axProfileLabel: String? = nil) -> String {
+                                activeTabTitle: String? = nil, axProfileLabel: String? = nil,
+                                siblingWindowTitles: [String] = []) -> String {
         let fallback = clean(appName).isEmpty ? clean(windowTitle) : clean(appName)
         guard let kind = browserKind(bundleID: bundleID) else { return fallback }
 
@@ -129,7 +130,8 @@ public enum BrowserLabel {
             return fallback
 
         case .gecko:
-            if let profile = parseGeckoProfile(windowTitle: cleanedTitle, activeTabTitle: cleanedTab) {
+            if let profile = parseGeckoProfile(windowTitle: cleanedTitle, activeTabTitle: cleanedTab,
+                                               siblingWindowTitles: siblingWindowTitles) {
                 return profile
             }
             if let ax = cleanedAXProfile { return ax }
@@ -230,6 +232,13 @@ public enum BrowserLabel {
                         return prefix
                     }
                 }
+            } else {
+                // When Safari's tab bar is hidden on a single Start Page tab, the title is "<Profile> — Start Page".
+                let startPageSuffix = "\(sep)Start Page"
+                if windowTitle.count > startPageSuffix.count, windowTitle.hasSuffix(startPageSuffix) {
+                    let prefix = clean(String(windowTitle.dropLast(startPageSuffix.count)))
+                    if !prefix.isEmpty { return prefix }
+                }
             }
         }
         return nil
@@ -237,22 +246,72 @@ public enum BrowserLabel {
 
     // MARK: - Firefox / Gecko title parsing
 
-    private static func parseGeckoProfile(windowTitle: String, activeTabTitle: String?) -> String? {
+    private static func parseGeckoProfile(windowTitle: String, activeTabTitle: String?,
+                                          siblingWindowTitles: [String]) -> String? {
         guard !windowTitle.isEmpty else { return nil }
-        if windowTitle.contains("(Private Browsing)") { return "Private" }
+        if isGeckoPrivateTitle(windowTitle) { return "Private" }
+
+        // Case 1: "<TabTitle> — <Profile> — <Browser>" or "<TabTitle> — <Browser>"
         for suffix in geckoSuffixes {
             let marker = " — \(suffix)"
             guard windowTitle.hasSuffix(marker) else { continue }
             let beforeBrowser = clean(String(windowTitle.dropLast(marker.count)))
             if let tab = activeTabTitle, !tab.isEmpty {
+                if normalizeForMatch(beforeBrowser) == normalizeForMatch(tab) { return nil }
                 let tabPrefix = "\(tab) — "
                 if beforeBrowser.hasPrefix(tabPrefix) {
                     let profile = clean(String(beforeBrowser.dropFirst(tabPrefix.count)))
                     if let valid = sanitizeProfile(profile) { return valid }
                 }
+                if let dash = beforeBrowser.range(of: " — ", options: .backwards) {
+                    let head = clean(String(beforeBrowser[..<dash.lowerBound]))
+                    let tail = clean(String(beforeBrowser[dash.upperBound...]))
+                    if matchesTabTitle(head: head, tabTitle: tab), let valid = sanitizeProfile(tail) {
+                        return valid
+                    }
+                }
+                return nil
+            }
+            if let dash = beforeBrowser.range(of: " — ", options: .backwards) {
+                let tail = clean(String(beforeBrowser[dash.upperBound...]))
+                if let valid = sanitizeProfile(tail), !isGeckoSuffix(valid) {
+                    return valid
+                }
+            }
+            return nil
+        }
+
+        // Case 2: macOS Firefox 138+ Profiles omit the browser name: "<TabTitle> — <Profile>"
+        guard let dash = windowTitle.range(of: " — ", options: .backwards) else { return nil }
+        let head = clean(String(windowTitle[..<dash.lowerBound]))
+        let tail = clean(String(windowTitle[dash.upperBound...]))
+        guard !head.isEmpty, let valid = sanitizeProfile(tail), !isGeckoSuffix(valid) else { return nil }
+
+        if let tab = activeTabTitle, !tab.isEmpty {
+            if normalizeForMatch(windowTitle) == normalizeForMatch(tab) { return nil }
+            return matchesTabTitle(head: head, tabTitle: tab) ? valid : nil
+        }
+
+        // All windows in a Firefox process share one profile. If sibling windows exist and don't
+        // also carry this trailing " — <Profile>" suffix, the em-dash belongs to the page title.
+        let comparableSiblings = siblingWindowTitles.map(clean).filter { !$0.isEmpty && !isGeckoPrivateTitle($0) }
+        if !comparableSiblings.isEmpty {
+            let expectedSuffix = " — \(tail)"
+            guard comparableSiblings.allSatisfy({ $0.hasSuffix(expectedSuffix) || $0 == tail }) else {
+                return nil
             }
         }
-        return nil
+        return valid
+    }
+
+    private static func isGeckoPrivateTitle(_ title: String) -> Bool {
+        title == "Private Browsing"
+            || title.contains("(Private Browsing)")
+            || title.hasSuffix(" — Private Browsing")
+    }
+
+    private static func isGeckoSuffix(_ value: String) -> Bool {
+        geckoSuffixes.contains { $0.caseInsensitiveCompare(value) == .orderedSame }
     }
 
     // MARK: - Helpers

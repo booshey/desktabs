@@ -52,6 +52,12 @@ func runBrowserLabelChecks() {
                                      windowTitle: "Work — Dashboard — GitHub", activeTabTitle: "Dashboard — GitHub"),
                "Work", "Safari profile prefix before active tab title is extracted")
     checkEqual(BrowserLabel.tabLabel(bundleID: "com.apple.Safari", appName: "Safari",
+                                     windowTitle: "Work — Start Page", activeTabTitle: nil),
+               "Work", "Safari profile prefix before Start Page is extracted without tab bar")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "com.apple.Safari", appName: "Safari",
+                                     windowTitle: "Start Page", activeTabTitle: nil),
+               "Safari", "Safari Start Page without profile falls back to Safari")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "com.apple.Safari", appName: "Safari",
                                      windowTitle: "Dashboard — GitHub", activeTabTitle: "Dashboard — GitHub"),
                "Safari", "Safari normal em-dash page title falls back to Safari")
     checkEqual(BrowserLabel.tabLabel(bundleID: "com.apple.Safari", appName: "Safari",
@@ -63,6 +69,35 @@ func runBrowserLabelChecks() {
                                      windowTitle: "MDN — Work — Mozilla Firefox", activeTabTitle: "MDN"),
                "Work", "Firefox profile between tab title and Mozilla Firefox is extracted")
     checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "MDN — Work — Mozilla Firefox", activeTabTitle: nil),
+               "Work", "Firefox profile with Mozilla Firefox suffix is extracted without activeTabTitle")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "MDN — Mozilla Firefox", activeTabTitle: nil),
+               "Firefox", "Firefox title without profile falls back to Firefox")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "New Tab — Personal", activeTabTitle: nil),
+               "Personal", "macOS Firefox profile without Mozilla Firefox suffix is extracted")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "Dashboard — GitHub — Work", activeTabTitle: nil),
+               "Work", "macOS Firefox profile after em-dash page title is extracted")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "MDN — Work", activeTabTitle: "MDN"),
+               "Work", "macOS Firefox profile with matching activeTabTitle is extracted")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "Dashboard — GitHub", activeTabTitle: "Dashboard — GitHub"),
+               "Firefox", "Firefox em-dash page title matching activeTabTitle does not misparse as profile")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "Swift — Wikipedia", activeTabTitle: nil,
+                                     siblingWindowTitles: ["New Tab"]),
+               "Firefox", "Firefox sibling window without shared suffix rejects page-title em-dash")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "Swift — Wikipedia — Personal", activeTabTitle: nil,
+                                     siblingWindowTitles: ["New Tab — Personal"]),
+               "Personal", "Firefox sibling windows sharing profile suffix confirm profile")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
                                      windowTitle: "MDN — Mozilla Firefox (Private Browsing)", activeTabTitle: "MDN"),
                "Private", "Firefox Private Browsing shows Private")
+    checkEqual(BrowserLabel.tabLabel(bundleID: "org.mozilla.firefox", appName: "Firefox",
+                                     windowTitle: "New Tab — Private Browsing", activeTabTitle: nil),
+               "Private", "macOS Firefox Private Browsing without browser suffix shows Private")
 }
