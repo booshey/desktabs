@@ -2,9 +2,9 @@ import ApplicationServices
 import DesktabCore
 import Foundation
 
-/// Shallow, bounded Accessibility inspector for browser chrome: reads the active tab's title (to distinguish
-/// custom Chrome window names and Safari profile prefixes) and any toolbar profile button label without ever
-/// descending into web page content.
+/// Bounded Accessibility inspector for browser chrome: reads the active tab's title (to distinguish custom
+/// Chrome window names and Safari profile prefixes) and any toolbar profile button label. It reads a web area's
+/// own title when Safari hides its tab bar, and never descends into web page content.
 @MainActor
 enum BrowserWindowInspector {
     struct Info {
@@ -12,9 +12,28 @@ enum BrowserWindowInspector {
         let axProfileLabel: String?
     }
 
+    /// How much of a window's chrome one walk may read. Every element costs a round trip to the browser.
+    private struct WalkBudget {
+        let maxDepth: Int
+        let maxVisited: Int
+    }
+
+    /// Chromium nests its tab strip and profile button seven levels down, behind some fifty other elements.
+    private static let chromiumBudget = WalkBudget(maxDepth: 10, maxVisited: 160)
+    private static let defaultBudget = WalkBudget(maxDepth: 5, maxVisited: 80)
+    /// Safari's web area sits a few groups below the window; the search reads nothing else on the way.
+    private static let webAreaSearchBudget = WalkBudget(maxDepth: 6, maxVisited: 30)
+
+    private static let webAreaRole = "AXWebArea"
+    private static let tabButtonSubrole = "AXTabButton"
+
     private static let skippedRoles: Set<String> = [
-        "AXWebArea", kAXScrollAreaRole, kAXTextAreaRole, kAXTableRole, kAXOutlineRole, kAXListRole,
+        webAreaRole, kAXScrollAreaRole, kAXTextAreaRole, kAXTableRole, kAXOutlineRole, kAXListRole,
         kAXMenuBarRole, kAXMenuRole, kAXSheetRole,
+    ]
+    private static let profileControlRoles: Set<String> = [kAXButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole]
+    private static let webAreaAncestorRoles: Set<String> = [
+        kAXSplitGroupRole, kAXTabGroupRole, kAXGroupRole, kAXScrollAreaRole,
     ]
 
     /// Inspects a browser `window` and resolves the tab label to show in the Desktab tab bar.
@@ -23,75 +42,86 @@ enum BrowserWindowInspector {
             return appName.isEmpty ? windowTitle : appName
         }
         let info = inspect(window, kind: kind)
-        let siblings = kind == .gecko ? siblingWindowTitles(for: window) : []
         return BrowserLabel.tabLabel(
             bundleID: bundleID,
             appName: appName,
             windowTitle: windowTitle,
             activeTabTitle: info.activeTabTitle,
             axProfileLabel: info.axProfileLabel,
-            siblingWindowTitles: siblings
+            knownProfileNames: FirefoxProfileNames.names(forBundleID: bundleID)
         )
     }
 
     static func inspect(_ window: AXUIElement, kind: BrowserLabel.BrowserKind) -> Info {
+        var walk = Walk(kind: kind, budget: kind == .chromium ? chromiumBudget : defaultBudget)
+        visit(window, depth: 0, walk: &walk)
+        if kind == .safari, walk.activeTab == nil {
+            walk.activeTab = readSafariWebAreaTitle(in: window)
+        }
+        return Info(activeTabTitle: walk.activeTab, axProfileLabel: walk.profileLabel)
+    }
+
+    /// What one walk of a window's chrome has found so far, and how much of its budget it has used.
+    private struct Walk {
+        let kind: BrowserLabel.BrowserKind
+        let budget: WalkBudget
         var visited = 0
         var activeTab: String?
         var profileLabel: String?
-        walk(window, depth: 0, kind: kind, visited: &visited, activeTab: &activeTab, profileLabel: &profileLabel)
-        if kind == .safari, activeTab == nil {
-            activeTab = readSafariWebAreaTitle(in: window)
+
+        var isFinished: Bool {
+            visited >= budget.maxVisited || (activeTab != nil && profileLabel != nil)
         }
-        return Info(activeTabTitle: activeTab, axProfileLabel: profileLabel)
     }
 
-    private static func walk(_ element: AXUIElement, depth: Int, kind: BrowserLabel.BrowserKind,
-                             visited: inout Int, activeTab: inout String?, profileLabel: inout String?) {
-        guard depth <= 10, visited < 160, activeTab == nil || profileLabel == nil else { return }
-        visited += 1
+    private static func visit(_ element: AXUIElement, depth: Int, walk: inout Walk) {
+        guard depth <= walk.budget.maxDepth, !walk.isFinished else { return }
+        walk.visited += 1
 
         let role = AX.role(element) ?? ""
         if depth > 0, skippedRoles.contains(role) { return }
 
         if role == kAXTabGroupRole {
-            if activeTab == nil {
-                activeTab = readSelectedTabTitle(in: element)
+            if walk.activeTab == nil {
+                walk.activeTab = readSelectedTabTitle(in: element)
             }
             return
         }
 
         // Safari places tabs as AXRadioButton (subrole AXTabButton) inside AXToolbar -> AXOpaqueProviderGroup,
         // outside its AXTabGroup (which wraps BrowserView).
-        if role == kAXRadioButtonRole, (AX.value(element, kAXSubroleAttribute) as String?) == "AXTabButton" {
-            if activeTab == nil, isSelectedTab(element) {
-                activeTab = readTabTitle(from: element)
+        if role == kAXRadioButtonRole, isTabButton(element) {
+            if walk.activeTab == nil, isSelectedTab(element) {
+                walk.activeTab = readTabTitle(from: element)
             }
             return
         }
 
-        if profileLabel == nil, (role == kAXButtonRole || role == kAXPopUpButtonRole || role == kAXMenuButtonRole) {
-            profileLabel = readProfileLabel(from: element, kind: kind)
+        if walk.profileLabel == nil, profileControlRoles.contains(role) {
+            walk.profileLabel = readProfileLabel(from: element, kind: walk.kind)
             return
         }
 
         let children: [AXUIElement] = AX.value(element, kAXChildrenAttribute) ?? []
         for child in children {
-            guard visited < 160, activeTab == nil || profileLabel == nil else { break }
-            walk(child, depth: depth + 1, kind: kind, visited: &visited, activeTab: &activeTab, profileLabel: &profileLabel)
+            guard !walk.isFinished else { break }
+            visit(child, depth: depth + 1, walk: &walk)
         }
     }
 
     private static func readSelectedTabTitle(in tabGroup: AXUIElement) -> String? {
         let tabs: [AXUIElement] = AX.value(tabGroup, kAXTabsAttribute)
             ?? (AX.value(tabGroup, kAXChildrenAttribute) as [AXUIElement]? ?? []).filter {
-                let r = AX.role($0)
-                let sr: String? = AX.value($0, kAXSubroleAttribute)
-                return r == kAXRadioButtonRole || sr == "AXTabButton"
+                AX.role($0) == kAXRadioButtonRole || isTabButton($0)
             }
         for tab in tabs where isSelectedTab(tab) {
             if let title = readTabTitle(from: tab) { return title }
         }
         return nil
+    }
+
+    private static func isTabButton(_ element: AXUIElement) -> Bool {
+        (AX.value(element, kAXSubroleAttribute) as String?) == tabButtonSubrole
     }
 
     private static func isSelectedTab(_ tab: AXUIElement) -> Bool {
@@ -101,38 +131,25 @@ enum BrowserWindowInspector {
     }
 
     private static func readTabTitle(from tab: AXUIElement) -> String? {
-        if let title: String = AX.value(tab, kAXTitleAttribute), !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return title
-        }
-        if let desc: String = AX.value(tab, kAXDescriptionAttribute), !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return desc
-        }
-        return nil
+        AX.nonBlankString(tab, kAXTitleAttribute) ?? AX.nonBlankString(tab, kAXDescriptionAttribute)
     }
 
     /// Fallback for Safari when the tab bar is hidden (single tab in Separate tab bar mode):
     /// reads only `AXTitle` from the `AXWebArea` under `AXSplitGroup -> AXTabGroup -> ... -> AXScrollArea`,
     /// never descending into web page content.
     private static func readSafariWebAreaTitle(in window: AXUIElement) -> String? {
-        var queue: [(AXUIElement, Int)] = [(window, 0)]
+        var queue: [(element: AXUIElement, depth: Int)] = [(window, 0)]
         var visited = 0
-        while !queue.isEmpty, visited < 30 {
-            let (el, depth) = queue.removeFirst()
+        while !queue.isEmpty, visited < webAreaSearchBudget.maxVisited {
+            let (element, depth) = queue.removeFirst()
             visited += 1
-            let role = AX.role(el) ?? ""
-            if role == "AXWebArea" {
-                if let title: String = AX.value(el, kAXTitleAttribute),
-                   !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return title
-                }
-                return nil
+            let role = AX.role(element) ?? ""
+            if role == webAreaRole {
+                return AX.nonBlankString(element, kAXTitleAttribute)
             }
-            guard depth < 6 else { continue }
-            if depth > 0, role != kAXSplitGroupRole, role != kAXTabGroupRole,
-               role != kAXGroupRole, role != kAXScrollAreaRole {
-                continue
-            }
-            let children: [AXUIElement] = AX.value(el, kAXChildrenAttribute) ?? []
+            guard depth < webAreaSearchBudget.maxDepth else { continue }
+            if depth > 0, !webAreaAncestorRoles.contains(role) { continue }
+            let children: [AXUIElement] = AX.value(element, kAXChildrenAttribute) ?? []
             for child in children {
                 queue.append((child, depth + 1))
             }
@@ -140,58 +157,13 @@ enum BrowserWindowInspector {
         return nil
     }
 
-    private static func siblingWindowTitles(for window: AXUIElement) -> [String] {
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(window, &pid) == .success, pid != 0 else { return [] }
-        let app = AXUIElementCreateApplication(pid)
-        let windows: [AXUIElement] = AX.value(app, kAXWindowsAttribute) ?? []
-        var titles: [String] = []
-        for other in windows {
-            if CFEqual(other, window) { continue }
-            let subrole: String? = AX.value(other, kAXSubroleAttribute)
-            guard subrole == nil || subrole == kAXStandardWindowSubrole else { continue }
-            if let title: String = AX.value(other, kAXTitleAttribute),
-               !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                titles.append(title)
-            }
-        }
-        return titles
-    }
-
     private static func readProfileLabel(from button: AXUIElement, kind: BrowserLabel.BrowserKind) -> String? {
-        let identifier: String = AX.value(button, kAXIdentifierAttribute) ?? ""
-        let title: String = AX.value(button, kAXTitleAttribute) ?? ""
-        let desc: String = AX.value(button, kAXDescriptionAttribute) ?? ""
-        let help: String = AX.value(button, kAXHelpAttribute) ?? ""
-
-        let idLower = identifier.lowercased()
-        let descLower = desc.lowercased()
-        let helpLower = help.lowercased()
-
-        let isProfileControl: Bool
-        switch kind {
-        case .chromium:
-            isProfileControl = idLower.contains("avatar")
-                || idLower.contains("profile")
-                || descLower.contains("profile")
-                || helpLower.contains("profile")
-                || title == "Incognito" || title == "Guest"
-                || desc == "Incognito" || desc == "Guest"
-        case .safari:
-            isProfileControl = idLower.contains("profile")
-                || descLower.contains("profile")
-                || helpLower.contains("profile")
-        case .gecko, .other:
-            isProfileControl = idLower.contains("profile")
-                || descLower.contains("profile")
-                || helpLower.contains("profile")
-        }
-        guard isProfileControl else { return nil }
-
-        for candidate in [title, desc, help] {
-            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty { return trimmed }
-        }
-        return nil
+        BrowserLabel.profileControlLabel(
+            kind: kind,
+            identifier: AX.value(button, kAXIdentifierAttribute) ?? "",
+            title: AX.value(button, kAXTitleAttribute) ?? "",
+            description: AX.value(button, kAXDescriptionAttribute) ?? "",
+            help: AX.value(button, kAXHelpAttribute) ?? ""
+        )
     }
 }

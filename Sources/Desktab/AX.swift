@@ -9,6 +9,13 @@ enum AX {
         return ref as? T
     }
 
+    /// A string attribute, or nil when it is missing or blank.
+    static func nonBlankString(_ element: AXUIElement, _ attribute: String) -> String? {
+        guard let string: String = value(element, attribute),
+              !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return string
+    }
+
     static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &ref) == .success,
