@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleIdentifier</key><string>dev.tanner.desktabs</string>
+	<key>CFBundleIdentifier</key><string>app.desktabs</string>
 	<key>CFBundleName</key><string>DeskTabs</string>
 	<key>CFBundleExecutable</key><string>DeskTabs</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>

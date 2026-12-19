@@ -4,7 +4,7 @@ import DeskTabsCore
 import os
 import SwiftUI
 
-let log = Logger(subsystem: "dev.tanner.desktabs", category: "app")
+let log = Logger(subsystem: "app.desktabs", category: "app")
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
