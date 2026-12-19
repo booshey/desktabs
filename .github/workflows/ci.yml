@@ -17,11 +17,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run DesktabCoreChecks
-        run: swift run DesktabCoreChecks
+      - name: Run DeskTabsCoreChecks
+        run: swift run DeskTabsCoreChecks
 
-      - name: Build Desktab
-        run: swift build --product Desktab
+      - name: Build DeskTabs
+        run: swift build --product DeskTabs
 
       - name: Validate shell scripts
         # One at a time: bash -n only reads its first file.

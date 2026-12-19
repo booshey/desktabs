@@ -16,7 +16,7 @@ func load(_ path: String) -> NSImage {
 let regular = load("Resources/AppIcon/AppIcon.svg")
 let small = load("Resources/AppIcon/AppIcon-small.svg")  // simplified, pixel-aligned; used at 16 and 32 pt
 
-let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("Desktab-\(UUID().uuidString).iconset")
+let iconset = FileManager.default.temporaryDirectory.appendingPathComponent("DeskTabs-\(UUID().uuidString).iconset")
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: iconset) }
 

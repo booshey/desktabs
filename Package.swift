@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Desktab",
+    name: "DeskTabs",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "DesktabCore"),
-        .executableTarget(name: "Desktab", dependencies: ["DesktabCore"]),
-        // XCTest/swift-testing don't build with Command Line Tools only; checks run as `swift run DesktabCoreChecks`.
-        .executableTarget(name: "DesktabCoreChecks", dependencies: ["DesktabCore"]),
+        .target(name: "DeskTabsCore"),
+        .executableTarget(name: "DeskTabs", dependencies: ["DeskTabsCore"]),
+        // XCTest/swift-testing don't build with Command Line Tools only; checks run as `swift run DeskTabsCoreChecks`.
+        .executableTarget(name: "DeskTabsCoreChecks", dependencies: ["DeskTabsCore"]),
     ]
 )
