@@ -1,21 +1,21 @@
 #!/bin/bash
-# Build a debug Desktab into build/DesktabDebug.app.
+# Build a debug DeskTabs into build/DeskTabsDebug.app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c debug --product Desktab
-APP=build/DesktabDebug.app
+swift build -c debug --product DeskTabs
+APP=build/DeskTabsDebug.app
 PLIST="$APP/Contents/Info.plist"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$(swift build -c debug --show-bin-path)/Desktab" "$APP/Contents/MacOS/Desktab"
+cp "$(swift build -c debug --show-bin-path)/DeskTabs" "$APP/Contents/MacOS/DeskTabs"
 cp Resources/Info.plist "$PLIST"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.tanner.desktab.debug" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName Desktab Debug" "$PLIST"
-/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Desktab Debug" "$PLIST" 2>/dev/null \
-  || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Desktab Debug" "$PLIST"
-if security find-identity -v -p codesigning | grep -q '"Desktab"'; then
-  codesign --force --sign "Desktab" "$APP"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.tanner.desktabs.debug" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName DeskTabs Debug" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName DeskTabs Debug" "$PLIST" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string DeskTabs Debug" "$PLIST"
+if security find-identity -v -p codesigning | grep -q '"DeskTabs"'; then
+  codesign --force --sign "DeskTabs" "$APP"
 elif security find-identity -v -p codesigning | grep -q "SwipeTile Dev"; then
   codesign --force --sign "SwipeTile Dev" "$APP"
 else

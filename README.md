@@ -1,8 +1,8 @@
-# Desktab
+# DeskTabs
 
 Your desktop, tabbed like a browser.
 
-Desktab wraps every open window on your macOS desktop inside a padded Liquid Glass parent frame with a floating pill tab bar at the top, bottom, left, or right—giving your entire workspace a single, focused browser-tabs experience.
+DeskTabs wraps every open window on your macOS desktop inside a padded Liquid Glass parent frame with a floating pill tab bar at the top, bottom, left, or right—giving your entire workspace a single, focused browser-tabs experience.
 
 ## Features
 
@@ -15,14 +15,14 @@ Desktab wraps every open window on your macOS desktop inside a padded Liquid Gla
 - **Quick switcher** — Search the open windows on every display and your installed apps in one list.
 - **Pinned tabs & badges** — Right-click a tab to pin it to the start of the bar. Tabs show a dot when their app has a Dock badge.
 - **Fast keyboard & trackpad switching**:
-  - `⌃←` / `⌃→` switches window tabs instead of switching macOS Spaces while Desktab is active
+  - `⌃←` / `⌃→` switches window tabs instead of switching macOS Spaces while DeskTabs is active
   - `super + ← / →` reorders the active tab or moves it across displays, `super + 1–9` jumps to a tab (`9` = last tab). `super` is `⌃⌥` unless you change it in Settings
   - `⌃⌥\` toggles split view, `⌃⌥⇧\` swaps panes, `⌃⌥[` / `⌃⌥]` resize, `⌃⌥0` resets to 50 / 50
   - `⌃⌥T` opens the app picker, `⌃⌥K` the quick switcher
-  - While `super` is `⌃⌥`, `⌃⌥↑` / `⌃⌥↓` do nothing in Desktab's windows, so window-tiling apps don't move them
+  - While `super` is `⌃⌥`, `⌃⌥↑` / `⌃⌥↓` do nothing in DeskTabs' windows, so window-tiling apps don't move them
   - 3- or 4-finger horizontal trackpad swipe switches tabs without triggering macOS desktop switching
   - Click the tab bar background to navigate tabs directly with plain `←` / `→`, `1–9`, `Return`, and `Esc`
-- **Non-destructive** — Turning Desktab off or quitting restores every wrapped window back to its original frame.
+- **Non-destructive** — Turning DeskTabs off or quitting restores every wrapped window back to its original frame.
 
 ## Building & Running
 
@@ -30,12 +30,12 @@ Requires macOS 14+ and Swift 6 (Command Line Tools or Xcode).
 
 ```bash
 # Run core unit checks
-swift run DesktabCoreChecks
+swift run DeskTabsCoreChecks
 
-# Build & sign Desktab.app into build/Desktab.app
+# Build & sign DeskTabs.app into build/DeskTabs.app
 ./scripts/make-dev-cert.sh   # one-time self-signed cert so Accessibility survives rebuilds
 ./scripts/bundle.sh
-open build/Desktab.app
+open build/DeskTabs.app
 ```
 
 The app icon is drawn in `Resources/AppIcon/` (`AppIcon-small.svg` is used at 16 and 32 pt). After editing either SVG, rebuild `Resources/AppIcon.icns` with `swift scripts/make-icon.swift`.
@@ -46,5 +46,5 @@ Push a tag like `v0.2.0`, and the Release workflow builds the app for Apple Sili
 
 ## Permissions
 
-- **Accessibility** (required) — Used to observe, arrange, focus, and switch windows and intercept Desktab shortcuts.
+- **Accessibility** (required) — Used to observe, arrange, focus, and switch windows and intercept DeskTabs shortcuts.
 - **Screen Recording** (optional) — Used solely on demand to render live hover preview cards.
