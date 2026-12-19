@@ -14,6 +14,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/DeskTabs" "$APP/Contents/MacOS/DeskTabs"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
 if [ -n "$VERSION" ]; then
   # The build number is the commit count, so it goes up with every release. Needs full git history.
   BUILD_NUMBER="$(git rev-list --count HEAD)"

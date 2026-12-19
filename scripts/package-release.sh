@@ -28,6 +28,7 @@ ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP_PATH"
 
 # 2. Drag-to-Applications DMG
 cp -R "$APP" "$STAGE/DeskTabs.app"
+cp LICENSE "$STAGE/LICENSE.txt"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create \
   -volname "DeskTabs $TAG" \
