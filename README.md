@@ -48,3 +48,7 @@ Push a tag like `v0.2.0`, and the Release workflow builds the app for Apple Sili
 
 - **Accessibility** (required) — Used to observe, arrange, focus, and switch windows and intercept DeskTabs shortcuts.
 - **Screen Recording** (optional) — Used solely on demand to render live hover preview cards.
+
+## License
+
+DeskTabs is released under the [MIT License](LICENSE). A copy ships inside the app (`DeskTabs.app/Contents/Resources/LICENSE`) and in the release `.dmg`.

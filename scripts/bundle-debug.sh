@@ -10,6 +10,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c debug --show-bin-path)/DeskTabs" "$APP/Contents/MacOS/DeskTabs"
 cp Resources/Info.plist "$PLIST"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier app.desktabs.debug" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName DeskTabs Debug" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName DeskTabs Debug" "$PLIST" 2>/dev/null \
