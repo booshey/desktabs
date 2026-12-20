@@ -74,7 +74,7 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         StatusLight(status: diagnostics.permissions)
                         if !diagnostics.accessibility {
-                            Button("Open Privacy Settings…") { PermissionsOnboarding.openSettings() }
+                            Button("Open Privacy Settings…") { PermissionsOnboarding.requestAccess() }
                         }
                     }
                 }
