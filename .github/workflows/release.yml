@@ -40,7 +40,7 @@ jobs:
           missing=0
           for name in DEVELOPER_ID_CERT_P12_BASE64 DEVELOPER_ID_CERT_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
             if [ -z "${!name}" ]; then
-              echo "::error::Missing repository secret $name (see Releasing in README.md)"
+              echo "::error::Missing repository secret $name (see RELEASING.md)"
               missing=1
             fi
           done
