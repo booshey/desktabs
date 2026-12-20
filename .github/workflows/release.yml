@@ -20,6 +20,15 @@ jobs:
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      # First, so the cleanup step has the paths whichever later step fails.
+      - name: Set credential paths
+        run: |
+          {
+            echo "KEYCHAIN_PATH=$RUNNER_TEMP/signing.keychain-db"
+            echo "CERT_PATH=$RUNNER_TEMP/certificate.p12"
+            echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary-key.p8"
+          } >> "$GITHUB_ENV"
+
       - name: Check signing secrets
         env:
           DEVELOPER_ID_CERT_P12_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 }}
@@ -54,23 +63,21 @@ jobs:
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
         run: |
           umask 077
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          cert="$RUNNER_TEMP/certificate.p12"
           keychain_password="$(openssl rand -hex 24)"
 
-          printf '%s\n' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary-key.p8"
-          printf '%s' "$DEVELOPER_ID_CERT_P12_BASE64" | base64 --decode > "$cert"
+          printf '%s\n' "$NOTARY_KEY_P8" > "$NOTARY_KEY_PATH"
+          printf '%s' "$DEVELOPER_ID_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
 
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          security import "$cert" -k "$keychain" -f pkcs12 -P "$DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
-          rm -f "$cert"
+          security create-keychain -p "$keychain_password" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$keychain_password" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -f pkcs12 -P "$DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$CERT_PATH"
           # Let codesign use the key without a password prompt.
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$KEYCHAIN_PATH" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
 
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application: / { print $2; exit }')"
+          identity="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk '/"Developer ID Application: / { print $2; exit }')"
           if [ -z "$identity" ]; then
             echo "::error::DEVELOPER_ID_CERT_P12_BASE64 has no valid Developer ID Application certificate with its private key"
             exit 1
@@ -79,7 +86,6 @@ jobs:
 
       - name: Package, sign, and notarize (.dmg and .zip)
         env:
-          NOTARY_KEY_PATH: ${{ runner.temp }}/notary-key.p8
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: ./scripts/package-release.sh "$TAG"
@@ -87,8 +93,20 @@ jobs:
       - name: Remove signing credentials
         if: always()
         run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary-key.p8"
+          security delete-keychain "$KEYCHAIN_PATH" || true
+          rm -f "$CERT_PATH" "$NOTARY_KEY_PATH"
+
+      # The packaging script comes from the tag, so one on an older commit may not notarize.
+      - name: Check that the release is notarized
+        run: |
+          unzipped="$RUNNER_TEMP/unzipped"
+          ditto -x -k "dist/DeskTabs-$TAG.zip" "$unzipped"
+          for file in "$unzipped/DeskTabs.app" "dist/DeskTabs-$TAG.dmg"; do
+            if ! xcrun stapler validate "$file" || ! codesign --verify --strict --check-notarization -R=notarized --verbose=2 "$file"; then
+              echo "::error::$(basename "$file") is not notarized, so nothing was published"
+              exit 1
+            fi
+          done
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
