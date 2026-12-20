@@ -6,7 +6,7 @@ DeskTabs wraps every open window on your macOS desktop inside a padded Liquid Gl
 
 ## Install
 
-Download the latest `.dmg` from [Releases](https://github.com/booshey/desktabs/releases/latest), open it, and drag DeskTabs to Applications. Requires macOS 14 or later, on Apple Silicon or Intel.
+[Download DeskTabs.dmg](https://github.com/booshey/desktabs/releases/latest/download/DeskTabs.dmg), open it, and drag DeskTabs to Applications. Requires macOS 14 or later, on Apple Silicon or Intel. Release notes and older versions are on the [Releases](https://github.com/booshey/desktabs/releases) page.
 
 DeskTabs will ask for Accessibility access, which it needs to arrange your windows (see [Permissions](#permissions)).
 
