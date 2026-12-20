@@ -100,8 +100,8 @@ jobs:
       - name: Check that the release is notarized
         run: |
           unzipped="$RUNNER_TEMP/unzipped"
-          ditto -x -k "dist/DeskTabs-$TAG.zip" "$unzipped"
-          for file in "$unzipped/DeskTabs.app" "dist/DeskTabs-$TAG.dmg"; do
+          ditto -x -k dist/DeskTabs.zip "$unzipped"
+          for file in "$unzipped/DeskTabs.app" dist/DeskTabs.dmg; do
             if ! xcrun stapler validate "$file" || ! codesign --verify --strict --check-notarization -R=notarized --verbose=2 "$file"; then
               echo "::error::$(basename "$file") is not notarized, so nothing was published"
               exit 1
@@ -117,6 +117,6 @@ jobs:
           prerelease: ${{ contains(env.TAG, '-') }}
           generate_release_notes: true
           files: |
-            dist/DeskTabs-${{ env.TAG }}.dmg
-            dist/DeskTabs-${{ env.TAG }}.zip
+            dist/DeskTabs.dmg
+            dist/DeskTabs.zip
             dist/SHA256SUMS.txt
