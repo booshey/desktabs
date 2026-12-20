@@ -86,7 +86,6 @@ cp LICENSE "$STAGE/LICENSE.txt"
 ln -s /Applications "$STAGE/Applications"
 mkdir -p "$STAGE/.background"
 cp Resources/dmg-background.tiff "$STAGE/.background/background.tiff"
-cp Resources/AppIcon.icns "$STAGE/.VolumeIcon.icns"
 
 VOL_NAME="DeskTabs $TAG"
 RW_DMG="build/DeskTabs-rw.dmg"
@@ -120,13 +119,6 @@ MOUNT_DIR="$(awk -F'\t' '/\/Volumes\// { print $NF; exit }' <<<"$ATTACH_OUT")"
 
 # The artwork has room for two icons, so the license stays in the DMG but out of the window.
 chflags hidden "$MOUNT_DIR/LICENSE.txt"
-
-# Volume icon. SetFile comes with the Xcode command line tools.
-if ! command -v SetFile >/dev/null 2>&1; then
-  DMG_WARNINGS+=("the DMG has no volume icon: SetFile isn't installed (xcode-select --install)")
-elif ! { SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" && SetFile -a C "$MOUNT_DIR"; }; then
-  DMG_WARNINGS+=("the DMG has no volume icon: SetFile failed")
-fi
 
 # Style the Finder window (660x400 content + 28pt title bar) and position icons over the background artwork.
 style_dmg_window() {
@@ -171,6 +163,18 @@ for attempt in 1 2 3; do
 done
 if [ -z "$STYLED" ]; then
   DMG_WARNINGS+=("the DMG has no custom window layout: Finder scripting failed (see the osascript errors above)")
+fi
+
+# Volume icon. It goes on after the Finder step: v0.2.2-beta.1 set it before, and shipped without one,
+# with the icon file gone from the volume. SetFile and GetFileInfo come with the Xcode command line tools.
+if ! command -v SetFile >/dev/null 2>&1; then
+  DMG_WARNINGS+=("the DMG has no volume icon: SetFile isn't installed (xcode-select --install)")
+elif ! { cp Resources/AppIcon.icns "$MOUNT_DIR/.VolumeIcon.icns" \
+  && SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" \
+  && SetFile -a C "$MOUNT_DIR" \
+  && [[ "$(GetFileInfo -a "$MOUNT_DIR")" == *C* ]]; }; then
+  # GetFileInfo prints the volume's flags as letters; a capital C is the custom-icon flag.
+  DMG_WARNINGS+=("the DMG has no volume icon: it couldn't be set on the volume")
 fi
 
 # Finder can keep the volume busy for a moment after its window closes.
