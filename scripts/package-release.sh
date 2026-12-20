@@ -90,6 +90,8 @@ cp Resources/AppIcon.icns "$STAGE/.VolumeIcon.icns"
 
 VOL_NAME="DeskTabs $TAG"
 RW_DMG="build/DeskTabs-rw.dmg"
+# Cosmetic problems with the DMG. They're reported at the end, where they won't scroll out of sight.
+DMG_WARNINGS=()
 rm -f "$RW_DMG" "$DMG_PATH"
 
 SIZE_MB="$(du -sm "$STAGE" | awk '{print $1 + 20}')"
@@ -116,14 +118,19 @@ ATTACH_OUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
 DEVICE="$(awk '/Apple_HFS/ { print $1; exit }' <<<"$ATTACH_OUT")"
 MOUNT_DIR="$(awk -F'\t' '/\/Volumes\// { print $NF; exit }' <<<"$ATTACH_OUT")"
 
-if command -v SetFile >/dev/null 2>&1; then
-  SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" || true
-  SetFile -a C "$MOUNT_DIR" || true
-  SetFile -a V "$MOUNT_DIR/.VolumeIcon.icns" "$MOUNT_DIR/.background" || true
+# The artwork has room for two icons, so the license stays in the DMG but out of the window.
+chflags hidden "$MOUNT_DIR/LICENSE.txt"
+
+# Volume icon. SetFile comes with the Xcode command line tools.
+if ! command -v SetFile >/dev/null 2>&1; then
+  DMG_WARNINGS+=("the DMG has no volume icon: SetFile isn't installed (xcode-select --install)")
+elif ! { SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" && SetFile -a C "$MOUNT_DIR"; }; then
+  DMG_WARNINGS+=("the DMG has no volume icon: SetFile failed")
 fi
 
 # Style the Finder window (660x400 content + 28pt title bar) and position icons over the background artwork.
-osascript - "$VOL_NAME" <<'APPLESCRIPT'
+style_dmg_window() {
+  osascript - "$VOL_NAME" <<'APPLESCRIPT'
 on run argv
   set volName to item 1 of argv
   tell application "Finder"
@@ -140,7 +147,6 @@ on run argv
       set background picture of viewOptions to file ".background:background.tiff"
       set position of item "DeskTabs.app" of container window to {175, 204}
       set position of item "Applications" of container window to {485, 204}
-      set position of item "LICENSE.txt" of container window to {330, 520}
       close
       open
       update without registering applications
@@ -150,9 +156,34 @@ on run argv
   end tell
 end run
 APPLESCRIPT
+}
 
+# Finder scripting times out now and then, mostly on CI runners, so try a few times.
+# The layout is cosmetic: if Finder never cooperates, ship a plain DMG with a warning instead of no release.
+STYLED=
+for attempt in 1 2 3; do
+  if style_dmg_window; then
+    STYLED=1
+    break
+  fi
+  echo "Finder didn't lay out the DMG window (attempt $attempt of 3)" >&2
+  sleep 5
+done
+if [ -z "$STYLED" ]; then
+  DMG_WARNINGS+=("the DMG has no custom window layout: Finder scripting failed (see the osascript errors above)")
+fi
+
+# Finder can keep the volume busy for a moment after its window closes.
 sync
-hdiutil detach "$DEVICE"
+for attempt in 1 2 3 4 5; do
+  if hdiutil detach "$DEVICE"; then
+    break
+  fi
+  if [ "$attempt" = 5 ]; then
+    hdiutil detach "$DEVICE" -force
+  fi
+  sleep 2
+done
 DEVICE=""
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG_PATH"
 rm -f "$RW_DMG"
@@ -175,6 +206,11 @@ fi
 rm -rf "$STAGE"
 echo "Packaged release artifacts in $DIST/:"
 ls -lh "$DIST"
+for warning in ${DMG_WARNINGS[@]+"${DMG_WARNINGS[@]}"}; do
+  echo "warning: $warning" >&2
+  # Shows on the workflow run's summary page.
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$warning"; fi
+done
 if [ -z "$NOTARIZE" ]; then
   echo "warning: not notarized; macOS will block these files on other Macs" >&2
 fi

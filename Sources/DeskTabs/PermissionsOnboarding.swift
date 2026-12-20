@@ -30,16 +30,20 @@ enum PermissionsOnboarding {
         }
     }
 
-    static func openSettings() {
+    /// Shows the system prompt, then opens the Accessibility pane.
+    /// The prompt is what adds DeskTabs to the list in that pane, so every "grant" button goes through here.
+    static func requestAccess() {
+        _ = isTrusted(prompt: true)
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
-    static func relaunchApp() {
+    /// Starts a new copy of DeskTabs and quits this one. Throws, without quitting, if the new copy can't be started.
+    static func relaunchApp() throws {
         let bundlePath = Bundle.main.bundleURL.path
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "sleep 0.4; open -n \"$1\"", "_", bundlePath]
-        try? process.run()
+        try process.run()
         NSApp.terminate(nil)
     }
 }
@@ -94,10 +98,18 @@ final class PermissionsOnboardingWindowController: NSObject, NSWindowDelegate {
             onComplete()
         }
     }
+
+    /// Quitting with the window open counts as having seen it, the same as closing it.
+    /// Otherwise it would come back at every launch while Screen Recording is off.
+    func applicationWillTerminate() {
+        guard window?.isVisible == true, PermissionsOnboarding.isTrusted(prompt: false) else { return }
+        PermissionsOnboarding.hasCompletedOnboarding = true
+    }
 }
 
 private final class OnboardingState: ObservableObject {
     @Published var requestedScreenRecording = false
+    @Published var relaunchFailed = false
 }
 
 private struct PermissionsOnboardingView: View {
@@ -107,7 +119,7 @@ private struct PermissionsOnboardingView: View {
     @StateObject private var state = OnboardingState()
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 24) {
             VStack(spacing: 8) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
@@ -130,20 +142,17 @@ private struct PermissionsOnboardingView: View {
                     icon: "accessibility",
                     title: "Accessibility",
                     badge: "Required",
-                    badgeTint: .accentColor,
                     detail: "Wrap, arrange, and switch windows, and handle DeskTabs keyboard & trackpad shortcuts.",
                     granted: diagnostics.accessibility,
                     actionTitle: "Grant Access…"
                 ) {
-                    _ = PermissionsOnboarding.isTrusted(prompt: true)
-                    PermissionsOnboarding.openSettings()
+                    PermissionsOnboarding.requestAccess()
                 }
 
                 PermissionRow(
                     icon: "rectangle.dashed.badge.record",
                     title: "Screen Recording",
                     badge: "Optional",
-                    badgeTint: .secondary,
                     detail: "Used solely on demand to render live window preview cards when hovering over tabs.",
                     granted: diagnostics.screenRecording,
                     actionTitle: "Enable…"
@@ -156,22 +165,33 @@ private struct PermissionsOnboardingView: View {
 
             if !diagnostics.screenRecording && state.requestedScreenRecording {
                 HStack(spacing: 8) {
-                    Image(systemName: "arrow.clockwise.circle")
-                        .foregroundStyle(.secondary)
-                    Text("macOS may require relaunching DeskTabs after enabling Screen Recording.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if state.relaunchFailed {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                        Text("DeskTabs couldn't reopen itself. Quit it from the menu bar, then open it again from Applications.")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Image(systemName: "arrow.clockwise.circle")
+                            .foregroundStyle(.secondary)
+                        Text("macOS may require relaunching DeskTabs after enabling Screen Recording.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer(minLength: 4)
-                    Button("Relaunch") {
-                        PermissionsOnboarding.hasCompletedOnboarding = true
-                        PermissionsOnboarding.relaunchApp()
+                    Button(state.relaunchFailed ? "Try Again" : "Relaunch") {
+                        do {
+                            try PermissionsOnboarding.relaunchApp()
+                        } catch {
+                            state.relaunchFailed = true
+                        }
                     }
                     .controlSize(.small)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color(nsColor: .controlBackgroundColor))
                 )
             }
@@ -188,9 +208,8 @@ private struct PermissionsOnboardingView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else if diagnostics.screenRecording {
-                    Label("All permissions granted", systemImage: "checkmark.circle.fill")
+                    GrantedLabel("All permissions granted")
                         .font(.callout)
-                        .foregroundStyle(.green)
                 } else {
                     Text("You can enable Screen Recording anytime in Settings.")
                         .font(.callout)
@@ -222,21 +241,20 @@ private struct PermissionRow: View {
     let icon: String
     let title: String
     let badge: String
-    let badgeTint: Color
     let detail: String
     let granted: Bool
     let actionTitle: String
     let action: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 22))
-                .foregroundStyle(granted ? Color.green : Color.accentColor)
+                .font(.title2)
+                .foregroundStyle(granted ? Color.green : Color.secondary)
                 .frame(width: 34, height: 34)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill((granted ? Color.green : Color.accentColor).opacity(0.12))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill((granted ? Color.green : Color.secondary).opacity(0.12))
                 )
 
             VStack(alignment: .leading, spacing: 3) {
@@ -245,11 +263,11 @@ private struct PermissionRow: View {
                         .font(.headline)
                     Text(badge)
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(badgeTint)
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
-                            Capsule().fill(badgeTint.opacity(0.12))
+                            Capsule().fill(Color.secondary.opacity(0.12))
                         )
                 }
                 Text(detail)
@@ -261,22 +279,37 @@ private struct PermissionRow: View {
             Spacer(minLength: 8)
 
             if granted {
-                Label("Granted", systemImage: "checkmark.circle.fill")
+                GrantedLabel("Granted")
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.green)
             } else {
                 Button(actionTitle, action: action)
                     .controlSize(.regular)
             }
         }
-        .padding(14)
+        .padding(16)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color(nsColor: .controlBackgroundColor))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
         )
+    }
+}
+
+/// A green checkmark beside text in the normal text color: green text alone is too faint to read on a light window.
+private struct GrantedLabel: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        }
     }
 }

@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        onboardingWindow?.applicationWillTerminate()
         multitouchWatcher.stop()
         controller?.quit()
         tabBar.hideAll()
