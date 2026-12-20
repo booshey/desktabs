@@ -58,8 +58,9 @@ staple() {
 APP="build/DeskTabs.app"
 DIST="dist"
 STAGE="build/dmg-stage"
-DMG_PATH="$DIST/DeskTabs-$TAG.dmg"
-ZIP_PATH="$DIST/DeskTabs-$TAG.zip"
+# No version in the names, so releases/latest/download/DeskTabs.dmg always gets the newest release.
+DMG_PATH="$DIST/DeskTabs.dmg"
+ZIP_PATH="$DIST/DeskTabs.zip"
 
 rm -rf "$DIST" "$STAGE"
 mkdir -p "$DIST" "$STAGE"
@@ -97,7 +98,7 @@ fi
 # 4. Checksums (last: stapling changes the DMG)
 (
   cd "$DIST"
-  shasum -a 256 "DeskTabs-$TAG.dmg" "DeskTabs-$TAG.zip" > SHA256SUMS.txt
+  shasum -a 256 DeskTabs.dmg DeskTabs.zip > SHA256SUMS.txt
 )
 
 rm -rf "$STAGE"

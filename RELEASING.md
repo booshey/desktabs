@@ -1,6 +1,6 @@
 # Releasing
 
-Push a tag like `v0.2.0`, and the Release workflow builds the app for Apple Silicon and Intel, signs and notarizes it, and publishes a `.dmg` and `.zip` on GitHub. Tags with a suffix, like `v0.2.0-beta.1`, are published as prereleases, which **Check for Updates…** doesn't offer. To package a build locally, run `./scripts/package-release.sh v0.2.0`; the files go in `dist/`. Local builds aren't notarized unless you set the variables described at the top of that script.
+Push a tag like `v0.2.0`, and the Release workflow builds the app for Apple Silicon and Intel, signs and notarizes it, and publishes `DeskTabs.dmg` and `DeskTabs.zip` on GitHub. Tags with a suffix, like `v0.2.0-beta.1`, are published as prereleases, which **Check for Updates…** doesn't offer. To package a build locally, run `./scripts/package-release.sh v0.2.0`; the files go in `dist/`. Local builds aren't notarized unless you set the variables described at the top of that script.
 
 The workflow needs these repository secrets, and stops before building if one is missing:
 
