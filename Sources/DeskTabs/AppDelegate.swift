@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var controller: DeskTabsController?
     private var tap: EventTapService?
     private var settingsWindow: NSWindow?
+    private var onboardingWindow: PermissionsOnboardingWindowController?
     private var cancellables: Set<AnyCancellable> = []
     private var servicesStarted = false
 
@@ -51,10 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         updateMenuState()
 
-        if PermissionsOnboarding.isTrusted(prompt: true) {
+        if PermissionsOnboarding.isTrusted(prompt: false) {
             trusted()
+            if PermissionsOnboarding.shouldShowOnLaunch {
+                showOnboarding()
+            }
         } else {
             setWarning(true)
+            showOnboarding()
             PermissionsOnboarding.waitUntilTrusted { [weak self] in self?.trusted() }
         }
     }
@@ -234,7 +239,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func grantAccessibility() {
-        PermissionsOnboarding.openSettings()
+        showOnboarding()
+    }
+
+    private func showOnboarding() {
+        if onboardingWindow == nil {
+            onboardingWindow = PermissionsOnboardingWindowController(diagnostics: diagnostics) { [weak self] in
+                guard let self else { return }
+                if PermissionsOnboarding.isTrusted(prompt: false) {
+                    self.trusted()
+                }
+            }
+        }
+        onboardingWindow?.show()
     }
 
     @objc private func toggleEnabled() {

@@ -77,16 +77,87 @@ fi
 # 2. Zip archive (preserves macOS bundle metadata & symlinks)
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP_PATH"
 
-# 3. Drag-to-Applications DMG
+# 3. Drag-to-Applications DMG with custom Finder window layout
+if [ ! -f Resources/dmg-background.tiff ]; then
+  swift scripts/make-dmg-bg.swift
+fi
 cp -R "$APP" "$STAGE/DeskTabs.app"
 cp LICENSE "$STAGE/LICENSE.txt"
 ln -s /Applications "$STAGE/Applications"
+mkdir -p "$STAGE/.background"
+cp Resources/dmg-background.tiff "$STAGE/.background/background.tiff"
+cp Resources/AppIcon.icns "$STAGE/.VolumeIcon.icns"
+
+VOL_NAME="DeskTabs $TAG"
+RW_DMG="build/DeskTabs-rw.dmg"
+rm -f "$RW_DMG" "$DMG_PATH"
+
+SIZE_MB="$(du -sm "$STAGE" | awk '{print $1 + 20}')"
 hdiutil create \
-  -volname "DeskTabs $TAG" \
+  -volname "$VOL_NAME" \
   -srcfolder "$STAGE" \
+  -fs HFS+ \
+  -format UDRW \
+  -size "${SIZE_MB}m" \
   -ov \
-  -format UDZO \
-  "$DMG_PATH"
+  "$RW_DMG"
+
+DEVICE=""
+cleanup_dmg() {
+  if [ -n "$DEVICE" ]; then
+    hdiutil detach "$DEVICE" -quiet 2>/dev/null || hdiutil detach "$DEVICE" -force -quiet 2>/dev/null || true
+    DEVICE=""
+  fi
+  rm -f "$RW_DMG"
+}
+trap cleanup_dmg EXIT
+
+ATTACH_OUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")"
+DEVICE="$(awk '/Apple_HFS/ { print $1; exit }' <<<"$ATTACH_OUT")"
+MOUNT_DIR="$(awk -F'\t' '/\/Volumes\// { print $NF; exit }' <<<"$ATTACH_OUT")"
+
+if command -v SetFile >/dev/null 2>&1; then
+  SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" || true
+  SetFile -a C "$MOUNT_DIR" || true
+  SetFile -a V "$MOUNT_DIR/.VolumeIcon.icns" "$MOUNT_DIR/.background" || true
+fi
+
+# Style the Finder window (660x400 content + 28pt title bar) and position icons over the background artwork.
+osascript - "$VOL_NAME" <<'APPLESCRIPT'
+on run argv
+  set volName to item 1 of argv
+  tell application "Finder"
+    tell disk volName
+      open
+      set current view of container window to icon view
+      set toolbar visible of container window to false
+      set statusbar visible of container window to false
+      set the bounds of container window to {200, 120, 860, 548}
+      set viewOptions to the icon view options of container window
+      set arrangement of viewOptions to not arranged
+      set icon size of viewOptions to 108
+      set text size of viewOptions to 13
+      set background picture of viewOptions to file ".background:background.tiff"
+      set position of item "DeskTabs.app" of container window to {175, 204}
+      set position of item "Applications" of container window to {485, 204}
+      set position of item "LICENSE.txt" of container window to {330, 520}
+      close
+      open
+      update without registering applications
+      delay 2
+      close
+    end tell
+  end tell
+end run
+APPLESCRIPT
+
+sync
+hdiutil detach "$DEVICE"
+DEVICE=""
+hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG_PATH"
+rm -f "$RW_DMG"
+trap - EXIT
+
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
 fi
