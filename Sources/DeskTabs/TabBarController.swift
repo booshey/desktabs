@@ -46,6 +46,13 @@ struct TabBarDisplayState {
     let backdropAnchorWindowID: UInt32?
     let desktops: [TabBarDesktopState]
     let suggestedDesktopName: String
+    /// Desktops on the other displays, which tabs can move to.
+    let otherDisplays: [TabMoveDestinations]
+
+    /// This display's desktops that aren't showing.
+    var moveDestinationsHere: TabMoveDestinations {
+        TabMoveDestinations(displayID: display.id, displayName: "", desktops: desktops.filter { !$0.isActive })
+    }
 }
 
 /// Manages one Liquid Glass parent backdrop + floating pill tab bar + optional split divider/picker per display,
@@ -790,7 +797,8 @@ private final class DeskTabsBarPanel: NSPanel {
         let trailingSize: CGFloat = isVertical
             ? TabBarLayout.verticalFooterHeight
             : TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth
-        desktopButton.configure(desktops: state.desktops, suggestedName: state.suggestedDesktopName)
+        desktopButton.configure(desktops: state.desktops, suggestedName: state.suggestedDesktopName,
+                                here: state.moveDestinationsHere, elsewhere: state.otherDisplays)
         desktopButton.frame = TabBarLayout.switcherFrame(in: state.barFrame.size, position: state.position,
                                                          idealWidth: desktopButton.idealWidth)
         let leadingSize = TabBarLayout.leadingAccessoryLength(switcherFrame: desktopButton.frame, position: state.position)
@@ -860,7 +868,8 @@ private final class DeskTabsBarPanel: NSPanel {
             tab.isBarKey = isKeyWindow
             tab.canSplit = canSplit
             tab.isVertical = isVertical
-            tab.otherDesktops = state.desktops.filter { !$0.isActive }
+            tab.moveDestinationsHere = state.moveDestinationsHere
+            tab.moveDestinationsElsewhere = state.otherDisplays
             tab.suggestedDesktopName = state.suggestedDesktopName
             if item.id == droppedID && tab.frame != placement.frame {
                 NSAnimationContext.runAnimationGroup { ctx in
@@ -1205,7 +1214,8 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
     var accentColor: NSColor = .systemBlue { didSet { updateAppearance() } }
     var isBarKey: Bool = false { didSet { if isBarKey != oldValue { updateAppearance() } } }
     var canSplit: Bool = false
-    var otherDesktops: [TabBarDesktopState] = []
+    var moveDestinationsHere: TabMoveDestinations?
+    var moveDestinationsElsewhere: [TabMoveDestinations] = []
     var suggestedDesktopName = ""
     var isVertical: Bool = false { didSet { if isVertical != oldValue { needsLayout = true } } }
 
@@ -1701,17 +1711,14 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
     private func makeMoveMenu() -> NSMenu {
         let menu = NSMenu()
         let windowID = windowID
-        for desktop in otherDesktops {
-            menu.addItem(ActionMenuItem(desktop.name) { [weak self] in
-                self?.onDesktopCommand?(.moveTab(windowID: windowID, to: desktop.id))
-            })
-        }
-        if !otherDesktops.isEmpty { menu.addItem(.separator()) }
         let suggested = suggestedDesktopName, perform = onDesktopCommand
-        menu.addItem(ActionMenuItem("New Desktop…") {
+        let newDesktop = ActionMenuItem("New Desktop…") {
             guard let name = DesktopNamePrompt.newDesktop(suggested: suggested, returnsFocus: true) else { return }
             perform?(.moveTabToNew(windowID: windowID, name: name))
-        })
+        }
+        TabMoveDestinations.menuItems(here: moveDestinationsHere, elsewhere: moveDestinationsElsewhere, extra: [newDesktop]) {
+            perform?(.moveTab(windowID: windowID, to: $0))
+        }.forEach(menu.addItem)
         return menu
     }
 

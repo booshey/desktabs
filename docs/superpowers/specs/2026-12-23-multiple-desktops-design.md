@@ -53,7 +53,7 @@ Let people create several desktops, each with its own set of tabbed windows, and
 
 **Deleting.** Tabs move to the next desktop, or the previous one if it was last. Their pins survive; their split survives only if the destination has none. No window closes, so there is no confirmation. **(my call)**
 
-**Displays and Mission Control.** Each display has its own desktops, and so does each Mission Control desktop. **(my call for the latter: they already have separate tabs today.)** If a display is unplugged, its tabs join the desktop showing where macOS puts the windows.
+**Displays and Mission Control.** Each display has its own desktops, and so does each Mission Control desktop. **(my call for the latter: they already have separate tabs today.)** If a display is unplugged, its tabs join the desktop showing where macOS puts the windows. A tab's Move menu also lists the desktops on other displays under the display's name, and the desktop button's **Move All Tabs to** moves every tab at once. If the chosen desktop is showing, focus follows the tabs; otherwise you stay where you are. **(my call)**
 
 **Turning off or quitting** returns every window, on every desktop, to its original frame.
 

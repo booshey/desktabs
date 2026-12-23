@@ -12,6 +12,13 @@ enum ScreenModel {
                            displaysAsleep: ids.prefix(Int(count)).map { CGDisplayIsAsleep($0) != 0 })
     }
 
+    /// The name macOS shows for a display, such as "Built-in Retina Display".
+    static func name(of displayID: UInt32) -> String {
+        NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }?.localizedName ?? "Other Display"
+    }
+
     /// All screens in AX coordinates.
     static func current() -> [Display] {
         let screens = NSScreen.screens

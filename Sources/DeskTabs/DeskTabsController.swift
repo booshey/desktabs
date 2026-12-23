@@ -891,8 +891,13 @@ final class DeskTabsController {
             return true
         case .delete(let id):
             return deleteDesktop(id, at: place)
-        case .moveTab(let windowID, let id):
-            return moveTab(windowID, toDesktop: id, at: place)
+        case .moveTab(let windowID, let target):
+            guard let targetPlace = currentKey(on: target.display)?.place else { return false }
+            return targetPlace == place ? moveTab(windowID, toDesktop: target.desktop, at: place)
+                : moveTab(windowID, from: place, to: GroupKey(place: targetPlace, desktop: target.desktop))
+        case .moveAllTabs(let target):
+            guard let targetPlace = currentKey(on: target.display)?.place else { return false }
+            return moveAllTabs(from: place, to: GroupKey(place: targetPlace, desktop: target.desktop))
         case .moveTabToNew(let windowID, let name):
             guard members[windowID]?.group.place == place else { return false }
             var created: Int?
@@ -918,6 +923,54 @@ final class DeskTabsController {
     }
 
     /// Removes a desktop and hands its tabs to its neighbor. No window closes.
+    /// Moves a tab to a desktop on another display.
+    private func moveTab(_ windowID: UInt32, from place: DesktopPlace, to destination: GroupKey) -> Bool {
+        let source = activeKey(at: place)
+        guard members[windowID]?.group == source, let display = showingDisplay(of: source),
+              desktops.list(at: destination.place).contains(id: destination.desktop) else { return false }
+        let wasActive = groups[source]?.activeID == windowID
+        guard moveIntoGroup(windowID, destination, at: nil) else { return false }
+        finishMove(from: source, on: display, to: destination, refocus: wasActive)
+        return true
+    }
+
+    /// Moves the showing desktop's tabs to another desktop, keeping their order, pins and split.
+    private func moveAllTabs(from place: DesktopPlace, to destination: GroupKey) -> Bool {
+        let source = activeKey(at: place)
+        guard source != destination, let display = showingDisplay(of: source),
+              desktops.list(at: destination.place).contains(id: destination.desktop),
+              let strip = groups.removeValue(forKey: source) else { return false }
+        pendingSplitLeft[source] = nil
+        groups[destination, default: TabStrip()].absorb(strip)
+        if let active = strip.activeID { groups[destination]?.select(id: active) }
+        let settled = ProcessInfo.processInfo.systemUptime + 2
+        for item in strip.items {
+            members[item.id]?.group = destination
+            members[item.id]?.lastSet = nil
+            members[item.id]?.fittedIn = nil
+            members[item.id]?.parkedAt = nil
+            fight.userTouched(id: item.id)
+            arriving[item.id] = settled
+        }
+        finishMove(from: source, on: display, to: destination, refocus: true)
+        return true
+    }
+
+    /// Shows where tabs went: focus follows them to a desktop that is showing, and otherwise stays on this one.
+    private func finishMove(from source: GroupKey, on display: Display, to destination: GroupKey, refocus: Bool) {
+        if let destinationDisplay = showingDisplay(of: destination) {
+            apply(forcePlacement: false)
+            // Bring this display's next tab forward without giving it focus.
+            presentActiveSelection(in: source, on: display, previousSplit: nil, focusActive: false)
+            focusActiveTab(of: destination, on: destinationDisplay)
+        } else if refocus {
+            showActiveDesktop(at: source.place, on: display)
+        } else {
+            apply(forcePlacement: false)
+        }
+        feedback.tick()
+    }
+
     private func deleteDesktop(_ id: Int, at place: DesktopPlace) -> Bool {
         guard let display = showingDisplay(of: activeKey(at: place)) else { return false }
         var neighbor: Int?
@@ -1783,7 +1836,16 @@ final class DeskTabsController {
                         items: isActive ? items : strip.map { barItems(of: $0, refreshMetadata: false) } ?? []
                     )
                 },
-                suggestedDesktopName: list.suggestedName
+                suggestedDesktopName: list.suggestedName,
+                otherDisplays: displays.filter { $0.id != display.id }.compactMap { other in
+                    guard let otherKey = currentKey(on: other.id) else { return nil }
+                    return TabMoveDestinations(
+                        displayID: other.id, displayName: ScreenModel.name(of: other.id),
+                        desktops: desktops.list(at: otherKey.place).items.map {
+                            TabBarDesktopState(id: $0.id, name: $0.name, isActive: $0.id == otherKey.desktop, items: [])
+                        }
+                    )
+                }
             )
         }
         onBarUpdate(result)

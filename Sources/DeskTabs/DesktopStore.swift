@@ -8,6 +8,12 @@ struct DesktopPlace: Hashable {
     let display: UInt32
 }
 
+/// A desktop tabs can move to, on this display or another.
+struct DesktopTarget: Equatable {
+    let display: UInt32
+    let desktop: Int
+}
+
 /// Everything the switcher, a tab's menu, or a shortcut can ask of a display's desktops.
 enum DesktopCommand: Equatable {
     case select(Int)
@@ -15,7 +21,8 @@ enum DesktopCommand: Equatable {
     case create(name: String)
     case rename(Int, name: String)
     case delete(Int)
-    case moveTab(windowID: UInt32, to: Int)
+    case moveTab(windowID: UInt32, to: DesktopTarget)
+    case moveAllTabs(to: DesktopTarget)
     case moveTabToNew(windowID: UInt32, name: String)
 }
 

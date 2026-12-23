@@ -9,6 +9,33 @@ struct TabBarDesktopState {
     let items: [TabBarItemState]
 }
 
+/// The desktops tabs can move to on one display.
+struct TabMoveDestinations {
+    let displayID: UInt32
+    let displayName: String
+    let desktops: [TabBarDesktopState]
+
+    /// Menu items for every destination: this display's desktops, `extra`, then each other display under its name.
+    @MainActor
+    static func menuItems(here: TabMoveDestinations?, elsewhere: [TabMoveDestinations], extra: [NSMenuItem] = [],
+                          perform: @escaping (DesktopTarget) -> Void) -> [NSMenuItem] {
+        func items(_ place: TabMoveDestinations) -> [NSMenuItem] {
+            place.desktops.map { desktop in
+                ActionMenuItem(desktop.name) { perform(DesktopTarget(display: place.displayID, desktop: desktop.id)) }
+            }
+        }
+        var result = here.map(items) ?? []
+        if !result.isEmpty, !extra.isEmpty { result.append(.separator()) }
+        result += extra
+        for place in elsewhere where !place.desktops.isEmpty {
+            if !result.isEmpty { result.append(.separator()) }
+            result.append(.sectionHeader(title: place.displayName))
+            result += items(place)
+        }
+        return result
+    }
+}
+
 /// A menu item that runs a closure.
 @MainActor
 final class ActionMenuItem: NSMenuItem {
@@ -42,6 +69,8 @@ final class DesktopSwitcherButton: PressableView {
     private let chevron = NSImageView()
     private var desktops: [TabBarDesktopState] = []
     private var suggestedName = ""
+    private var here: TabMoveDestinations?
+    private var elsewhere: [TabMoveDestinations] = []
     private var isMenuOpen = false { didSet { updateAppearance() } }
 
     init() {
@@ -65,8 +94,11 @@ final class DesktopSwitcherButton: PressableView {
         (nameLabel.cell?.cellSize.width ?? 0).rounded(.up) + Self.gap + Self.chevronWidth + 2 * Self.inset
     }
 
-    func configure(desktops: [TabBarDesktopState], suggestedName: String) {
+    func configure(desktops: [TabBarDesktopState], suggestedName: String,
+                   here: TabMoveDestinations?, elsewhere: [TabMoveDestinations]) {
         self.desktops = desktops
+        self.here = here
+        self.elsewhere = elsewhere
         self.suggestedName = suggestedName
         let name = desktops.first(where: \.isActive)?.name ?? ""
         nameLabel.stringValue = name
@@ -121,6 +153,19 @@ final class DesktopSwitcherButton: PressableView {
                 guard let name = DesktopNamePrompt.rename(from: active.name) else { return }
                 self?.onCommand?(.rename(active.id, name: name))
             })
+            let moveAll = NSMenuItem(title: "Move All Tabs to", action: nil, keyEquivalent: "")
+            let destinations = TabMoveDestinations.menuItems(here: here, elsewhere: elsewhere) { [weak self] target in
+                self?.onCommand?(.moveAllTabs(to: target))
+            }
+            moveAll.isEnabled = !active.items.isEmpty && !destinations.isEmpty
+            moveAll.toolTip = active.items.isEmpty ? "This desktop has no tabs"
+                : destinations.isEmpty ? "Create another desktop first" : nil
+            if moveAll.isEnabled {
+                let submenu = NSMenu()
+                destinations.forEach(submenu.addItem)
+                moveAll.submenu = submenu
+            }
+            menu.addItem(moveAll)
             let delete = ActionMenuItem("Delete “\(active.name)”") { [weak self] in self?.onCommand?(.delete(active.id)) }
             delete.isEnabled = desktops.count > 1
             delete.toolTip = delete.isEnabled ? "Its tabs move to the desktop next to it" : "You need at least one desktop"
