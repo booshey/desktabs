@@ -114,6 +114,8 @@ func runDeskTabsLayoutChecks() {
     checkEqual(TabHotkeys.action(keyCode: Hotkeys.right, flags: sup | Hotkeys.shift, superKey: sup), .swap(.right), "super+shift+right swaps right")
     for (code, num) in TabHotkeys.digitKeyCodes {
         checkEqual(TabHotkeys.action(keyCode: code, flags: sup, superKey: sup), .selectTab(num), "super+\(num) selects tab \(num)")
+        checkEqual(TabHotkeys.action(keyCode: code, flags: Hotkeys.control, superKey: Hotkeys.command), .selectTab(num), "ctrl+\(num) selects tab \(num) with any super")
+        checkEqual(TabHotkeys.action(keyCode: code, flags: Hotkeys.control | Hotkeys.shift, superKey: sup), nil, "ctrl+shift+\(num) is left to the app")
     }
     checkEqual(TabHotkeys.action(keyCode: 18, flags: sup | Hotkeys.shift, superKey: sup), nil, "extra shift does not match digit")
 

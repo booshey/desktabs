@@ -53,7 +53,7 @@ struct SettingsView: View {
                     ShortcutHint(keys: "⌃↑ / ⌃↓", detail: "Go to the previous or next desktop (replaces Mission Control while active)")
                     ShortcutHint(keys: "⌃⌥↑ / ↓", detail: "Take the active tab to the previous or next desktop")
                     ShortcutHint(keys: "\(settings.hotkeyModifier.symbols)← / →", detail: "Reorder active tab or move it across displays")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.symbols)1–9", detail: "Jump to tab 1–8, or 9 for the last tab")
+                    ShortcutHint(keys: "⌃1–9", detail: "Jump to tab 1–8, or 9 for the last tab (\(settings.hotkeyModifier.symbols)1–9 works too)")
                     ShortcutHint(keys: "⌃⌥\\", detail: "Toggle side-by-side split view (add ⇧ to swap panes)")
                     ShortcutHint(keys: "⌃⌥[ / ] / 0", detail: "Resize split panes or reset to 50 / 50 (or drag divider)")
                     ShortcutHint(keys: "⌃⌥T / K", detail: "Open new-tab app picker (T) or unified quick switcher (K)")

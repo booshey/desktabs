@@ -25,7 +25,7 @@ DeskTabs will ask for Accessibility access, which it needs to arrange your windo
   - `⌃←` / `⌃→` switches window tabs instead of switching macOS Spaces while DeskTabs is active
   - `⌃↑` / `⌃↓` goes to the previous or next desktop, instead of opening Mission Control or App Exposé
   - `⌃⌥↑` / `⌃⌥↓` takes the active tab to the previous or next desktop
-  - `super + ← / →` reorders the active tab or moves it across displays, `super + 1–9` jumps to a tab (`9` = last tab). `super` is `⌃⌥` unless you change it in Settings
+  - `super + ← / →` reorders the active tab or moves it across displays, `⌃1–9` or `super + 1–9` jumps to a tab (`9` = last tab). `super` is `⌃⌥` unless you change it in Settings
   - `⌃⌥\` toggles split view, `⌃⌥⇧\` swaps panes, `⌃⌥[` / `⌃⌥]` resize, `⌃⌥0` resets to 50 / 50
   - `⌃⌥T` opens the app picker, `⌃⌥K` the quick switcher
   - 3- or 4-finger trackpad swipe: left or right switches tabs, up goes to the next desktop and down to the previous one. While DeskTabs is on, these replace macOS desktop switching, Mission Control and App Exposé for that number of fingers

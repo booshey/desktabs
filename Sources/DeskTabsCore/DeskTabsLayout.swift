@@ -888,7 +888,7 @@ public enum TabAction: Equatable, Sendable {
 
 /// Keyboard shortcuts when DeskTabs is active: ⌃ + arrow goes somewhere, ⌃⌥ + arrow takes the tab along.
 /// ⌃ + ←/→ (native desktop-switch keys) switch tabs, ⌃ + ↑/↓ (Mission Control and App Exposé) switch desktops, super + ←/→ (or super + ⇧ + ←/→) reorder tab / move across displays,
-/// super + 1–9 jump to tab (9 = last tab).
+/// ⌃ or super + 1–9 jump to tab (9 = last tab).
 /// Split, picker, switcher, and move-to-desktop shortcuts always use ⌃⌥, whatever `super` is: a single-key super such as ⌘ or ⇧
 /// would take ⌘T, ⌘[ or a typed capital T away from the focused app.
 public enum TabHotkeys {
@@ -936,8 +936,11 @@ public enum TabHotkeys {
     public static func action(keyCode: Int64, flags: UInt64, superKey: UInt64) -> TabAction? {
         if let ctrl = ctrlArrow(keyCode: keyCode, flags: flags) { return ctrl }
         if let command = command(keyCode: keyCode, flags: flags) { return command }
-        guard superKey != 0 else { return nil }
         let held = flags & Hotkeys.relevant
+        if held == Hotkeys.control, let digit = digitKeyCodes.first(where: { $0.keyCode == keyCode })?.number {
+            return .selectTab(digit)
+        }
+        guard superKey != 0 else { return nil }
         guard held & superKey == superKey else { return nil }
         let extra = held & ~superKey
 
