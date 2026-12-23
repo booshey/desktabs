@@ -17,15 +17,16 @@ DeskTabs will ask for Accessibility access, which it needs to arrange your windo
 - **Live hover previews** — Hover over any tab to see a live `ScreenCaptureKit` preview card with the full window title.
 - **Drag to reorder & close to quit** — Drag tabs left or right to rearrange them; click `×` to close a window or quit single-window apps (including bundled helper processes).
 - **Split view** — Put two windows side by side with the split button, `⌥`-click on a tab, or a tab's right-click menu. Drag the divider to resize; it stops where a window won't get any narrower. Right-click the divider to swap, reset, or unsplit.
+- **Multiple desktops** — Keep separate sets of tabs on each display. The button at the start of the bar switches, adds, renames, and deletes desktops; right-click a tab and choose **Move to Desktop** to send it to another one. Deleting a desktop moves its tabs to the next one. Names are kept after a restart, but all windows start on the first desktop.
 - **App picker** — Click `+` or double-click the bar to open an app in a tab. `⇧↩` opens a new window, `⌥↩` opens it in split view.
-- **Quick switcher** — Search the open windows on every display and your installed apps in one list.
+- **Quick switcher** — Search the open windows on every display and desktop and your installed apps in one list.
 - **Pinned tabs & badges** — Right-click a tab to pin it to the start of the bar. Tabs show a dot when their app has a Dock badge.
 - **Fast keyboard & trackpad switching**:
   - `⌃←` / `⌃→` switches window tabs instead of switching macOS Spaces while DeskTabs is active
   - `super + ← / →` reorders the active tab or moves it across displays, `super + 1–9` jumps to a tab (`9` = last tab). `super` is `⌃⌥` unless you change it in Settings
   - `⌃⌥\` toggles split view, `⌃⌥⇧\` swaps panes, `⌃⌥[` / `⌃⌥]` resize, `⌃⌥0` resets to 50 / 50
   - `⌃⌥T` opens the app picker, `⌃⌥K` the quick switcher
-  - While `super` is `⌃⌥`, `⌃⌥↑` / `⌃⌥↓` do nothing in DeskTabs' windows, so window-tiling apps don't move them
+  - `⌃⌥↑` / `⌃⌥↓` goes to the previous or next desktop
   - 3- or 4-finger horizontal trackpad swipe switches tabs without triggering macOS desktop switching
   - Click the tab bar background to navigate tabs directly with plain `←` / `→`, `1–9`, `Return`, and `Esc`
 - **Non-destructive** — Turning DeskTabs off or quitting restores every wrapped window back to its original frame.
