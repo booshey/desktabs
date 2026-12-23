@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var diagnostics: Diagnostics
+    @ObservedObject var updater: Updater
 
     var body: some View {
         Form {
@@ -102,6 +103,21 @@ struct SettingsView: View {
                     Text("Show in menu bar")
                     Text("Re-open DeskTabs from Finder or Spotlight anytime to access Settings.")
                 }
+            }
+
+            Section("Updates") {
+                Toggle(isOn: $updater.checksAutomatically) {
+                    Text("Check for updates automatically")
+                    Text(updater.unavailableReason ?? "Asks GitHub for a new version once a day.")
+                }
+                .disabled(updater.unavailableReason != nil)
+                Toggle(isOn: $updater.installsAutomatically) {
+                    Text("Install updates automatically")
+                    Text(updater.checksAutomatically
+                        ? "Downloads new versions in the background and installs them when you quit DeskTabs."
+                        : "Turn on automatic checks to use this.")
+                }
+                .disabled(!updater.checksAutomatically)
             }
 
             Section {

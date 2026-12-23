@@ -6,7 +6,7 @@ DeskTabs wraps every open window on your macOS desktop inside a padded Liquid Gl
 
 ## Install
 
-[Download DeskTabs.dmg](https://github.com/booshey/desktabs/releases/latest/download/DeskTabs.dmg), open it, and drag DeskTabs to Applications. Requires macOS 14 or later, on Apple Silicon or Intel. Release notes and older versions are on the [Releases](https://github.com/booshey/desktabs/releases) page.
+[Download DeskTabs.dmg](https://github.com/booshey/desktabs/releases/latest/download/DeskTabs.dmg), open it, and drag DeskTabs to Applications. Requires macOS 14 or later, on Apple Silicon or Intel. DeskTabs checks for new versions once a day and can install them for you; change this under **Updates** in Settings. Release notes and older versions are on the [Releases](https://github.com/booshey/desktabs/releases) page.
 
 DeskTabs will ask for Accessibility access, which it needs to arrange your windows (see [Permissions](#permissions)).
 
@@ -57,4 +57,4 @@ To publish a new version, see [RELEASING.md](RELEASING.md).
 
 ## License
 
-DeskTabs is released under the [MIT License](LICENSE). A copy ships inside the app (`DeskTabs.app/Contents/Resources/LICENSE`) and in the release `.dmg`.
+DeskTabs is released under the [MIT License](LICENSE). A copy ships inside the app (`DeskTabs.app/Contents/Resources/LICENSE`) and in the release `.dmg`. Updates are installed by [Sparkle](https://sparkle-project.org), whose license ships in the app as `LICENSE-Sparkle`.
