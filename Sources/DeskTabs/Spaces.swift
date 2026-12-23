@@ -31,6 +31,16 @@ enum Spaces {
         return Set(spaces.compactMap { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value })
     }
 
+    /// The Spaces macOS made for full-screen windows.
+    static func fullScreen() -> Set<UInt64> {
+        let displays = managedDisplaySpaces(mainConnection()).takeRetainedValue() as? [[String: Any]] ?? []
+        let spaces = displays.flatMap { $0["Spaces"] as? [[String: Any]] ?? [] }
+        return Set(spaces.filter { ($0["type"] as? NSNumber)?.intValue == fullScreenType }
+            .compactMap { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value })
+    }
+
+    private static let fullScreenType = 4
+
     /// Identifies the desktop showing on `display` across restarts, unlike its number.
     static func storageKey(on display: CGDirectDisplayID) -> String? {
         guard let entry = currentEntry(on: display), let space = entry.space["uuid"] as? String else { return nil }
