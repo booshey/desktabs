@@ -84,3 +84,13 @@ public struct DesktopList: Equatable, Sendable {
         return trimmed.isEmpty ? nil : String(trimmed.prefix(maxNameLength))
     }
 }
+
+/// Decides whether focus landing on a window from another desktop should bring that desktop up.
+public enum DesktopFollow {
+    public static let settleTime: TimeInterval = 0.5
+
+    /// False when macOS only picked the window because the active one closed, or while an earlier switch settles.
+    public static func shouldSwitch(stillFocused: Bool, previousActiveExists: Bool, sinceSwitch: TimeInterval) -> Bool {
+        stillFocused && previousActiveExists && sinceSwitch >= settleTime
+    }
+}

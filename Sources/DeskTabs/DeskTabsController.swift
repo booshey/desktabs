@@ -104,6 +104,10 @@ final class DeskTabsController {
     private var splitPresentWork: DispatchWorkItem?
     private var splitFitWork: DispatchWorkItem?
     private var suppressingFocusPartner = false
+    private var followFocusWork: DispatchWorkItem?
+    private var lastDesktopSwitch: TimeInterval = -.infinity
+    /// When a showing desktop last lost its active tab, which makes macOS focus something else.
+    private var lastActiveLost: TimeInterval = -.infinity
 
     private(set) var isOn = false
     /// Set while the screen is locked or asleep: tabs and the frame stay as they were until it's back.
@@ -159,6 +163,7 @@ final class DeskTabsController {
             pendingSplitResize?.cancel(); pendingSplitResize = nil
             splitPresentWork?.cancel(); splitPresentWork = nil
             splitFitWork?.cancel(); splitFitWork = nil
+            followFocusWork?.cancel(); followFocusWork = nil
             suppressingFocusPartner = false
             pendingSplitLeft = [:]
             pendingAppLaunches = []
@@ -859,7 +864,9 @@ final class DeskTabsController {
     /// Brings the place's active desktop into its frames and focus, then parks everything else there.
     private func showActiveDesktop(at place: DesktopPlace, on display: Display) {
         splitPresentWork?.cancel(); splitPresentWork = nil
+        followFocusWork?.cancel(); followFocusWork = nil
         suppressingFocusPartner = false
+        lastDesktopSwitch = ProcessInfo.processInfo.systemUptime
         let key = activeKey(at: place)
         let incoming = groups[key]?.items.map(\.id) ?? []
         let settled = ProcessInfo.processInfo.systemUptime + 2
@@ -871,6 +878,13 @@ final class DeskTabsController {
             arriving[id] = settled
         }
         placeShowing(force: false)
+        focusActiveTab(of: key, on: display)
+        parkHidden(force: false)
+        emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
+    }
+
+    /// Focuses a showing desktop's active tab, or its tab bar when it has none, so typing can't reach a parked window.
+    private func focusActiveTab(of key: GroupKey, on display: Display) {
         if let activeID = groups[key]?.activeID {
             presentActiveSelection(in: key, on: display, previousSplit: nil, focusActive: true)
             updateKeyTarget(activeID)
@@ -878,8 +892,34 @@ final class DeskTabsController {
             updateKeyTarget(nil)
             onEmptyDesktop?(display.id)
         }
-        parkHidden(force: false)
-        emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
+    }
+
+    /// A window on another desktop got focus. Waits a moment, because macOS also does this by itself when the active
+    /// window closes, then shows that window's desktop or takes focus back.
+    private func followFocus(to id: UInt32, in home: GroupKey) {
+        guard showingDisplay(of: activeKey(at: home.place)) != nil else { return }
+        let previous = groups[activeKey(at: home.place)]?.activeID.flatMap { members[$0]?.window }
+        followFocusWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isOn else { return }
+                self.followFocusWork = nil
+                guard self.members[id]?.group == home, self.isParked(home) else { return }
+                let stillFocused = AppDelegate.focusedWindow().flatMap(Spaces.windowNumber(of:)) == id
+                let now = ProcessInfo.processInfo.systemUptime
+                let activeExists = previous.map { !Self.isGone($0) } ?? true
+                    && now - self.lastActiveLost >= DesktopFollow.settleTime
+                let showing = self.activeKey(at: home.place)
+                if DesktopFollow.shouldSwitch(stillFocused: stillFocused, previousActiveExists: activeExists,
+                                              sinceSwitch: now - self.lastDesktopSwitch) {
+                    self.switchDesktop(to: home.desktop, at: home.place, selecting: id)
+                } else if stillFocused, let display = self.showingDisplay(of: showing) {
+                    self.focusActiveTab(of: showing, on: display)
+                }
+            }
+        }
+        followFocusWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
     // MARK: - Navigation & cross-display helpers
@@ -982,8 +1022,9 @@ final class DeskTabsController {
 
     private func focus(_ window: AXUIElement) {
         guard !suppressingFocusPartner else { return }
-        guard let id = Spaces.windowNumber(of: window), let key = members[id]?.group,
-              let display = showingDisplay(of: key), var group = groups[key] else { return }
+        guard let id = Spaces.windowNumber(of: window), let key = members[id]?.group else { return }
+        if isParked(key) { followFocus(to: id, in: key); return }
+        guard let display = showingDisplay(of: key), var group = groups[key] else { return }
         let previousSplit = group.activeSplit
         let changed = group.activeID != id
         if let pendingLeft = pendingSplitLeft[key], pendingLeft != id {
@@ -1273,14 +1314,18 @@ final class DeskTabsController {
                 group.select(id: focused)
             }
             groups[key] = group
+            if let focused, isParked(key), list.contains(where: { $0.id == focused }) { followFocus(to: focused, in: key) }
         }
 
         for display in displays {
             guard let key = currentKey(on: display.id) else { continue }
-            if let before = groupsBefore[key], let after = groups[key],
-               let oldActive = before.activeID, after.index(of: oldActive) == nil,
-               let newActive = after.activeID, let m = members[newActive] {
+            guard let oldActive = groupsBefore[key]?.activeID, groups[key]?.index(of: oldActive) == nil else { continue }
+            lastActiveLost = ProcessInfo.processInfo.systemUptime
+            if let newActive = groups[key]?.activeID, let m = members[newActive] {
                 Self.focusWindow(m.window)
+            } else if desktops.list(at: key.place).items.count > 1,
+                      focused.map({ id in members[id].map { isParked($0.group) } ?? false }) ?? true {
+                onEmptyDesktop?(display.id)
             }
         }
 

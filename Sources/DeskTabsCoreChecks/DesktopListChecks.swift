@@ -69,3 +69,14 @@ func runParkingChecks() {
     check(!TabBarLayout.isParked(CGRect(x: 200, y: 768, width: 600, height: 500), at: CGPoint(x: 999, y: 799)),
           "a window that moved itself back is not parked")
 }
+
+func runDesktopFollowChecks() {
+    func follows(focused: Bool = true, activeExists: Bool = true, sinceSwitch: Double = 5) -> Bool {
+        DesktopFollow.shouldSwitch(stillFocused: focused, previousActiveExists: activeExists, sinceSwitch: sinceSwitch)
+    }
+    check(follows(), "follows a window the user picked")
+    check(!follows(activeExists: false), "stays when the active window just closed")
+    check(!follows(focused: false), "ignores focus that moved on")
+    check(!follows(sinceSwitch: 0.2), "ignores focus settling after a switch")
+    check(follows(sinceSwitch: 0.5), "follows again after half a second")
+}
