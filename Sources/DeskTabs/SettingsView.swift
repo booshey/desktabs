@@ -113,7 +113,8 @@ struct SettingsView: View {
                 .disabled(updater.unavailableReason != nil)
                 Toggle(isOn: $updater.installsAutomatically) {
                     Text("Install updates automatically")
-                    Text(updater.checksAutomatically
+                    Text(updater.unavailableReason != nil ? "Not available in this copy of DeskTabs."
+                        : updater.checksAutomatically
                         ? "Downloads new versions in the background and installs them when you quit DeskTabs."
                         : "Turn on automatic checks to use this.")
                 }

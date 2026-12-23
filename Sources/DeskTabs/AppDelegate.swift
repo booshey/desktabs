@@ -44,11 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(NSMenuItem(title: "Quit DeskTabs", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
         statusItem.menu = menu
-        updater.$waitingVersion
-            .sink { [updateItem] version in
-                updateItem.title = version.map { "Update to DeskTabs \($0)…" } ?? "Check for Updates…"
-            }
-            .store(in: &cancellables)
 
         updateMenuState()
 
@@ -245,7 +240,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: - Menu actions
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem !== updateItem || updater.canCheckForUpdates
+        guard menuItem === updateItem else { return true }
+        updateItem.title = updater.menuTitle
+        return updater.canCheckForUpdates
     }
 
     @objc private func grantAccessibility() {

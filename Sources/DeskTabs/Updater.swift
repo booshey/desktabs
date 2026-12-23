@@ -8,9 +8,9 @@ final class Updater: NSObject, ObservableObject {
     private static let releasesPageURL = URL(string: "https://github.com/booshey/desktabs/releases")!
 
     /// The version Sparkle found on its own schedule and is waiting for the user to look at.
-    @Published private(set) var waitingVersion: String?
+    private(set) var waitingVersion: String?
     /// Why this copy can't update itself, or nil if it can.
-    @Published private(set) var unavailableReason: String?
+    private(set) var unavailableReason: String?
     private var updater: SPUUpdater?
     private var cancellables: Set<AnyCancellable> = []
 
@@ -40,8 +40,14 @@ final class Updater: NSObject, ObservableObject {
             .store(in: &cancellables)
     }
 
-    /// False only while a check or an installation is already under way.
+    /// False while Sparkle checks for or downloads an update in the background.
     var canCheckForUpdates: Bool { updater?.canCheckForUpdates ?? true }
+
+    /// Says why the menu item is disabled when it is.
+    var menuTitle: String {
+        if !canCheckForUpdates { return "Checking for Updates…" }
+        return waitingVersion.map { "Update to DeskTabs \($0)…" } ?? "Check for Updates…"
+    }
 
     var checksAutomatically: Bool {
         get { updater?.automaticallyChecksForUpdates ?? false }

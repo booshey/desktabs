@@ -53,4 +53,6 @@ Installed copies only accept updates signed with this key. Set it up once, befor
 
 Save the exported file in a password manager, then delete it. Never commit it. If you lose the key, you can ship a new one in an update signed with the same Developer ID certificate, but never change the key and the certificate in the same release.
 
-Updates are offered by build number, which is the commit count, so each release needs at least one new commit.
+Updates are offered by build number, which is the commit count. Each release needs at least one new commit, except that a final release can use the same commit as its beta.
+
+To release an existing tag, run the workflow by hand. An older version won't replace a newer one as the latest release. Tags up to `v0.3.0` can't be released again, because they don't have the update feed script.
