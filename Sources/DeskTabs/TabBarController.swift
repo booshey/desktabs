@@ -104,8 +104,8 @@ final class TabBarController {
             guard let self, let displayID = self.appPickerDisplayID else { return }
             self.appPickerDisplayID = nil
             self.panels[displayID]?.isAppPickerOpen = false
-            // Panes share one display, so a window on another display can only be switched to.
-            if isSplit, tab.displayID == displayID {
+            // Panes share one display and desktop, so a window anywhere else can only be switched to.
+            if isSplit, tab.displayID == displayID, tab.desktopName == nil {
                 self.onSplitCommand?(.pair(windowID: tab.item.id, side: .right), displayID)
             } else {
                 self.onSelectWindow?(tab.item.id, tab.displayID)
@@ -349,8 +349,13 @@ final class TabBarController {
             return
         }
         let otherDisplays = states.keys.filter { $0 != displayID }.sorted()
-        let tabs = ([displayID] + otherDisplays).flatMap { id in
-            (states[id]?.items ?? []).map { SwitcherTab(item: $0, displayID: id) }
+        let tabs = ([displayID] + otherDisplays).flatMap { id -> [SwitcherTab] in
+            let desktops = states[id]?.desktops ?? []
+            return (desktops.filter(\.isActive) + desktops.filter { !$0.isActive }).flatMap { desktop in
+                desktop.items.map {
+                    SwitcherTab(item: $0, displayID: id, desktopName: desktop.isActive ? nil : desktop.name)
+                }
+            }
         }
         presentAppPicker(mode: .quickSwitcher(tabs: tabs), placement: .centered, onDisplay: displayID)
     }
@@ -849,6 +854,8 @@ private final class DeskTabsBarPanel: NSPanel {
             tab.isBarKey = isKeyWindow
             tab.canSplit = canSplit
             tab.isVertical = isVertical
+            tab.otherDesktops = state.desktops.filter { !$0.isActive }
+            tab.suggestedDesktopName = state.suggestedDesktopName
             if item.id == droppedID && tab.frame != placement.frame {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.12
@@ -1007,6 +1014,7 @@ private final class DeskTabsBarPanel: NSPanel {
         tab.onSplitCommand = { [weak self] command in self?.onSplitCommand?(command) }
         tab.onClose = { [weak self] id in self?.onClose?(id) }
         tab.onTogglePin = { [weak self] id in self?.onTogglePin?(id) }
+        tab.onDesktopCommand = { [weak self] command in self?.onDesktopCommand?(command) }
         tab.onContextMenuWillOpen = { [weak self] in self?.onContextMenuWillOpen?() }
         tab.onContextMenuDidClose = { [weak self] in self?.onContextMenuDidClose?() }
         tab.onHoverEnter = { [weak self, weak tab] id in
@@ -1179,6 +1187,7 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
     var onSplitCommand: ((SplitCommand) -> Void)?
     var onClose: ((UInt32) -> Void)?
     var onTogglePin: ((UInt32) -> Void)?
+    var onDesktopCommand: ((DesktopCommand) -> Void)?
     var onContextMenuWillOpen: (() -> Void)?
     var onContextMenuDidClose: (() -> Void)?
     var onHoverEnter: ((UInt32) -> Void)?
@@ -1190,6 +1199,8 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
     var accentColor: NSColor = .systemBlue { didSet { updateAppearance() } }
     var isBarKey: Bool = false { didSet { if isBarKey != oldValue { updateAppearance() } } }
     var canSplit: Bool = false
+    var otherDesktops: [TabBarDesktopState] = []
+    var suggestedDesktopName = ""
     var isVertical: Bool = false { didSet { if isVertical != oldValue { needsLayout = true } } }
 
     private static let dragThreshold: CGFloat = 5
@@ -1657,6 +1668,9 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         let pinItem = NSMenuItem(title: isPinnedTab ? "Unpin Tab" : "Pin Tab", action: #selector(menuTogglePin), keyEquivalent: "")
         pinItem.target = self
         menu.addItem(pinItem)
+        let moveItem = NSMenuItem(title: "Move to Desktop", action: nil, keyEquivalent: "")
+        moveItem.submenu = makeMoveMenu()
+        menu.addItem(moveItem)
         menu.addItem(.separator())
 
         let perform: (SplitCommand) -> Void = { [weak self] command in self?.onSplitCommand?(command) }
@@ -1675,6 +1689,23 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         let closeItem = NSMenuItem(title: "Close Window", action: #selector(menuClose), keyEquivalent: "")
         closeItem.target = self
         menu.addItem(closeItem)
+        return menu
+    }
+
+    private func makeMoveMenu() -> NSMenu {
+        let menu = NSMenu()
+        let windowID = windowID
+        for desktop in otherDesktops {
+            menu.addItem(ActionMenuItem(desktop.name) { [weak self] in
+                self?.onDesktopCommand?(.moveTab(windowID: windowID, to: desktop.id))
+            })
+        }
+        if !otherDesktops.isEmpty { menu.addItem(.separator()) }
+        let suggested = suggestedDesktopName, perform = onDesktopCommand
+        menu.addItem(ActionMenuItem("New Desktop…") {
+            guard let name = DesktopNamePrompt.newDesktop(suggested: suggested, returnsFocus: true) else { return }
+            perform?(.moveTabToNew(windowID: windowID, name: name))
+        })
         return menu
     }
 

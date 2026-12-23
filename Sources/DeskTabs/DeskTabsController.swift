@@ -247,6 +247,9 @@ final class DeskTabsController {
 
     @discardableResult
     func select(windowID: UInt32, onDisplay displayID: UInt32) -> Bool {
+        if let home = members[windowID]?.group, home.display == displayID, isParked(home) {
+            return switchDesktop(to: home.desktop, at: home.place, selecting: windowID)
+        }
         guard isOn, let m = members[windowID], m.group.display == displayID,
               let display = showingDisplay(of: m.group), var group = groups[m.group] else { return false }
         let wasPendingPicker = pendingSplitLeft.removeValue(forKey: m.group) != nil
@@ -846,9 +849,49 @@ final class DeskTabsController {
             guard renamed else { return false }
             emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
             return true
-        case .delete, .moveTab, .moveTabToNew:
-            return false
+        case .delete(let id):
+            return deleteDesktop(id, at: place)
+        case .moveTab(let windowID, let id):
+            return moveTab(windowID, toDesktop: id, at: place)
+        case .moveTabToNew(let windowID, let name):
+            guard members[windowID]?.group.place == place else { return false }
+            var created: Int?
+            desktops.update(at: place) { created = $0.add(name: name) }
+            return created.map { moveTab(windowID, toDesktop: $0, at: place) } ?? false
         }
+    }
+
+    /// Sends a tab to another desktop and stays on this one.
+    private func moveTab(_ windowID: UInt32, toDesktop id: Int, at place: DesktopPlace) -> Bool {
+        let showing = activeKey(at: place), destination = GroupKey(place: place, desktop: id)
+        guard members[windowID]?.group.place == place, desktops.list(at: place).contains(id: id),
+              let display = showingDisplay(of: showing) else { return false }
+        let wasActive = groups[showing]?.activeID == windowID
+        guard moveIntoGroup(windowID, destination, at: nil) else { return false }
+        if wasActive {
+            showActiveDesktop(at: place, on: display)
+        } else {
+            apply(forcePlacement: false)
+        }
+        feedback.tick()
+        return true
+    }
+
+    /// Removes a desktop and hands its tabs to its neighbor. No window closes.
+    private func deleteDesktop(_ id: Int, at place: DesktopPlace) -> Bool {
+        guard let display = showingDisplay(of: activeKey(at: place)) else { return false }
+        var neighbor: Int?
+        desktops.update(at: place) { neighbor = $0.remove(id: id) }
+        guard let neighbor else { return false }
+        let source = GroupKey(place: place, desktop: id), destination = GroupKey(place: place, desktop: neighbor)
+        pendingSplitLeft[source] = nil
+        if let strip = groups.removeValue(forKey: source) {
+            groups[destination, default: TabStrip()].absorb(strip)
+            for item in strip.items { members[item.id]?.group = destination }
+        }
+        showActiveDesktop(at: place, on: display)
+        feedback.tick()
+        return true
     }
 
     /// Shows another desktop, optionally on a particular tab. Its windows come forward before the old ones are parked,

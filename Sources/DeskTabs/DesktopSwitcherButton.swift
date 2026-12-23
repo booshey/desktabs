@@ -120,6 +120,10 @@ final class DesktopSwitcherButton: PressableView {
                 guard let name = DesktopNamePrompt.rename(from: active.name) else { return }
                 self?.onCommand?(.rename(active.id, name: name))
             })
+            let delete = ActionMenuItem("Delete “\(active.name)”") { [weak self] in self?.onCommand?(.delete(active.id)) }
+            delete.isEnabled = desktops.count > 1
+            delete.toolTip = delete.isEnabled ? "Its tabs move to the desktop next to it" : "You need at least one desktop"
+            menu.addItem(delete)
         }
         return menu
     }
