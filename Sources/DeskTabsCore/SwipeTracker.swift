@@ -12,13 +12,16 @@ public struct TouchFrame: Equatable, Sendable {
     }
 }
 
+public enum SwipeAxis: Equatable, Sendable { case horizontal, vertical }
+
+/// Distances and velocities run along the swipe's axis: right and down are positive.
 public enum SwipeEvent: Equatable, Sendable {
-    case began, moved(dx: CGFloat), ended(velocity: CGFloat), cancelled
+    case began(SwipeAxis), moved(by: CGFloat), ended(velocity: CGFloat), cancelled
     case touchedDown, lifted
 }
 
 /// Turns touch frames into swipe events: arms when exactly `fingers` are down, and the first axis to travel
-/// `startDistance` decides whether it is a horizontal swipe or a rejected gesture.
+/// `startDistance` is the swipe's axis until the fingers lift.
 public struct SwipeTracker: Sendable {
     public var fingers: Int
     public var startDistance: CGFloat
@@ -26,11 +29,11 @@ public struct SwipeTracker: Sendable {
     private enum Phase: Sendable {
         case idle
         case armed(originX: CGFloat, originY: CGFloat)
-        case swiping(lastX: CGFloat)
+        case swiping(SwipeAxis, last: CGFloat)
         case rejected
     }
     private var phase = Phase.idle
-    private var samples: [(time: TimeInterval, x: CGFloat)] = []
+    private var samples: [(time: TimeInterval, x: CGFloat, y: CGFloat)] = []
     private static let velocityWindow: TimeInterval = 0.1
 
     public init(fingers: Int = 4, startDistance: CGFloat = 12) {
@@ -49,13 +52,14 @@ public struct SwipeTracker: Sendable {
 
     public mutating func feed(_ frame: TouchFrame) -> [SwipeEvent] {
         let n = frame.fingers
-        if case .swiping(let lastX) = phase {
+        if case .swiping(let axis, let last) = phase {
             if n == fingers {
                 record(frame)
-                phase = .swiping(lastX: frame.x)
-                return [.moved(dx: frame.x - lastX)]
+                let position = axis == .horizontal ? frame.x : frame.y
+                phase = .swiping(axis, last: position)
+                return [.moved(by: position - last)]
             }
-            let velocity = currentVelocity()
+            let velocity = currentVelocity(along: axis)
             phase = n == 0 ? .idle : .rejected
             samples = []
             return [.ended(velocity: velocity)]
@@ -74,12 +78,11 @@ public struct SwipeTracker: Sendable {
         let dx = frame.x - ox, dy = frame.y - oy
         guard abs(dx) >= startDistance || abs(dy) >= startDistance else { return [] }
         if abs(dx) >= abs(dy) {
-            phase = .swiping(lastX: frame.x)
-            return [.began, .moved(dx: dx)]
+            phase = .swiping(.horizontal, last: frame.x)
+            return [.began(.horizontal), .moved(by: dx)]
         }
-        phase = .rejected
-        samples = []
-        return [.lifted]
+        phase = .swiping(.vertical, last: frame.y)
+        return [.began(.vertical), .moved(by: dy)]
     }
 
     public mutating func reset() -> [SwipeEvent] {
@@ -88,7 +91,7 @@ public struct SwipeTracker: Sendable {
         return ending
     }
 
-    /// Another recognizer (the Dock's vertical swipe) claimed the gesture: nothing starts until every finger lifts.
+    /// Another recognizer (the Dock's pinch) claimed the gesture: nothing starts until every finger lifts.
     public mutating func reject() -> [SwipeEvent] {
         let ending = endingEvents
         phase = .rejected; samples = []
@@ -98,13 +101,13 @@ public struct SwipeTracker: Sendable {
     private var endingEvents: [SwipeEvent] { isSwiping ? [.cancelled] : isArmed ? [.lifted] : [] }
 
     private mutating func record(_ frame: TouchFrame) {
-        samples.append((frame.time, frame.x))
+        samples.append((frame.time, frame.x, frame.y))
         let cutoff = frame.time - Self.velocityWindow
         samples.removeAll { $0.time < cutoff }
     }
 
-    private func currentVelocity() -> CGFloat {
+    private func currentVelocity(along axis: SwipeAxis) -> CGFloat {
         guard let first = samples.first, let last = samples.last, last.time > first.time else { return 0 }
-        return (last.x - first.x) / CGFloat(last.time - first.time)
+        return (axis == .horizontal ? last.x - first.x : last.y - first.y) / CGFloat(last.time - first.time)
     }
 }

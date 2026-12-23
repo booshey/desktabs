@@ -34,6 +34,39 @@ class PressableView: NSView {
 
     func updateAppearance() {}
 
+    /// Draws the pill behind a tab bar button and returns the color for its icon. `isOn` tints it with the accent;
+    /// `isRaised` keeps the hover look while its menu is open.
+    func applyBarButtonStyle(isOn: Bool, isRaised: Bool = false) -> NSColor {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        var foreground = NSColor.labelColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            if isOn {
+                layer?.backgroundColor = accentColor.withAlphaComponent(isPressed ? 0.34 : isHovered ? 0.28 : 0.22).cgColor
+                layer?.borderWidth = 0.75
+                layer?.borderColor = accentColor.withAlphaComponent(0.6).cgColor
+                foreground = accentColor
+            } else if isHovered || isRaised, isEnabled {
+                layer?.backgroundColor = (isDark
+                    ? NSColor.white.withAlphaComponent(isPressed ? 0.18 : 0.12)
+                    : NSColor.black.withAlphaComponent(isPressed ? 0.12 : 0.07)).cgColor
+                layer?.borderWidth = 0.5
+                layer?.borderColor = (isDark
+                    ? NSColor.white.withAlphaComponent(0.14)
+                    : NSColor.black.withAlphaComponent(0.08)).cgColor
+            } else {
+                layer?.backgroundColor = (isDark
+                    ? NSColor.white.withAlphaComponent(0.055)
+                    : NSColor.white.withAlphaComponent(0.32)).cgColor
+                layer?.borderWidth = 0.5
+                layer?.borderColor = (isDark
+                    ? NSColor.white.withAlphaComponent(0.14)
+                    : NSColor.black.withAlphaComponent(0.09)).cgColor
+                foreground = isEnabled ? .secondaryLabelColor : .disabledControlTextColor
+            }
+        }
+        return foreground
+    }
+
     // MARK: - Keyboard and VoiceOver
 
     /// Matches `NSButton`: reachable with Tab only when the user turned on keyboard navigation.

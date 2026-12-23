@@ -361,6 +361,17 @@ public struct TabStrip: Equatable, Sendable {
         }
     }
 
+    /// Adds another strip's tabs after this one's. Pins survive; the other split survives only if this strip has none.
+    public mutating func absorb(_ other: TabStrip) {
+        let active = activeID ?? other.activeID
+        for item in other.items {
+            insert(item.id, at: items.count)
+            if other.isPinned(item.id), !isPinned(item.id) { togglePin(id: item.id) }
+        }
+        if split == nil, let s = other.split { setSplit(left: s.leftID, right: s.rightID, ratio: s.ratio) }
+        if let active { select(id: active) }
+    }
+
     /// Initial adoption order: left to right by window minX, ties by window ID.
     public static func adopt(_ windows: [(id: UInt32, frame: CGRect)]) -> [UInt32] {
         windows
@@ -434,9 +445,14 @@ public enum TabBarLayout {
     public static let pinnedTabWidth: CGFloat = 44
     public static let frameTolerance: CGFloat = 2
     public static let splitGap: CGFloat = 4
+    public static let parkedTitleBarHeight: CGFloat = 32
+    public static let parkedTitleBarAllowance: CGFloat = 96
     public static let minSplitPaneWidth: CGFloat = 240
     public static let splitButtonWidth: CGFloat = 34
     public static let newTabButtonWidth: CGFloat = 38
+    public static let minSwitcherWidth: CGFloat = 72
+    public static let maxSwitcherWidth: CGFloat = 160
+    public static let switcherHeight: CGFloat = 28
 
     /// Splits `visibleFrame` into a padded Liquid Glass parent frame, a seamless floating tab strip inside it,
     /// and the inner `contentFrame` where wrapped windows sit with minimal glass padding on all sides.
@@ -547,6 +563,20 @@ public enum TabBarLayout {
         }
         return TabBarComputedLayout(panelFrame: barFrame, contentWidth: contentWidth,
                                     contentHeight: barFrame.height, scrolls: scrolls, tabFrames: frames)
+    }
+
+    /// Places the desktop switcher at the start of a horizontal bar, or across the top of a vertical sidebar.
+    public static func switcherFrame(in barSize: CGSize, position: TabBarPosition, idealWidth: CGFloat) -> CGRect {
+        if position.isVertical {
+            return CGRect(x: horizontalInset, y: topInset, width: max(0, barSize.width - 2 * horizontalInset), height: switcherHeight)
+        }
+        return CGRect(x: horizontalInset, y: ((barSize.height - switcherHeight) / 2).rounded(),
+                      width: min(max(idealWidth, minSwitcherWidth), maxSwitcherWidth), height: switcherHeight)
+    }
+
+    /// How much of the bar's main axis the switcher takes before the tabs.
+    public static func leadingAccessoryLength(switcherFrame: CGRect, position: TabBarPosition) -> CGFloat {
+        position.isVertical ? switcherFrame.maxY : switcherFrame.maxX
     }
 
     /// Places the new-tab `+` button immediately after the last tab, or pinned to the trailing edge of the tab
@@ -810,6 +840,29 @@ public enum TabBarLayout {
         return onScreen < frame.width * frame.height * 0.05
     }
 
+    /// Where a window on another desktop waits: a bottom corner of its display with 1 pt of its width left on screen,
+    /// so macOS keeps it on that display. macOS also lifts it to keep the title bar visible. Uses the corner where that
+    /// covers the least of any other display, right on a tie.
+    public static func parkedOrigin(for size: CGSize, on display: Display, among displays: [Display]) -> CGPoint {
+        let y = display.frame.maxY - 1
+        let right = CGPoint(x: display.frame.maxX - 1, y: y)
+        let left = CGPoint(x: display.frame.minX - size.width + 1, y: y)
+        func covered(_ origin: CGPoint) -> CGFloat {
+            displays.reduce(0) { sum, d in
+                guard d.id != display.id else { return sum }
+                let lifted = CGPoint(x: origin.x, y: display.frame.maxY - parkedTitleBarHeight)
+                let i = d.frame.intersection(CGRect(origin: lifted, size: size))
+                return sum + (i.isNull ? 0 : i.width * i.height)
+            }
+        }
+        return covered(left) < covered(right) ? left : right
+    }
+
+    /// Whether a window is where `parkedOrigin` put it. macOS keeps its title bar on screen, so it can sit higher.
+    public static func isParked(_ frame: CGRect, at origin: CGPoint) -> Bool {
+        abs(frame.minX - origin.x) <= frameTolerance && abs(frame.minY - origin.y) <= parkedTitleBarAllowance
+    }
+
     /// Moves (and if needed shrinks) `frame` to lie inside `visible`.
     public static func fitOnScreen(_ frame: CGRect, in visible: CGRect) -> CGRect {
         let width = min(frame.width, visible.width)
@@ -828,12 +881,15 @@ public enum TabAction: Equatable, Sendable {
     case split(SplitCommand)
     case openAppPicker
     case openQuickSwitcher
+    case desktop(DesktopStep)
+    /// Takes the focused window's tab along to the desktop.
+    case moveToDesktop(DesktopStep)
 }
 
-/// Keyboard shortcuts when DeskTabs is active:
-/// ⌃ + ←/→ (native desktop-switch keys) switch tabs, super + ←/→ (or super + ⇧ + ←/→) reorder tab / move across displays,
-/// super + 1–9 jump to tab (9 = last tab).
-/// Split, picker, and switcher shortcuts always use ⌃⌥, whatever `super` is: a single-key super such as ⌘ or ⇧
+/// Keyboard shortcuts when DeskTabs is active: ⌃ + arrow goes somewhere, ⌃⌥ + arrow takes the tab along.
+/// ⌃ + ←/→ (native desktop-switch keys) switch tabs, ⌃ + ↑/↓ (Mission Control and App Exposé) switch desktops, super + ←/→ (or super + ⇧ + ←/→) reorder tab / move across displays,
+/// ⌃ or super + 1–9 jump to tab (9 = last tab).
+/// Split, picker, switcher, and move-to-desktop shortcuts always use ⌃⌥, whatever `super` is: a single-key super such as ⌘ or ⇧
 /// would take ⌘T, ⌘[ or a typed capital T away from the focused app.
 public enum TabHotkeys {
     /// macOS virtual key codes for ANSI top-row digits 1...9.
@@ -841,24 +897,20 @@ public enum TabHotkeys {
         (18, 1), (19, 2), (20, 3), (21, 4), (23, 5), (22, 6), (26, 7), (28, 8), (25, 9),
     ]
 
-    /// Native macOS ⌃← / ⌃→ (normally switch desktops) switch window tabs while DeskTabs is active.
+    /// While DeskTabs is active, native macOS ⌃← / ⌃→ (normally switch desktops) switch window tabs, and ⌃↑ / ⌃↓
+    /// (normally Mission Control and App Exposé) switch DeskTabs desktops.
     public static func ctrlArrow(keyCode: Int64, flags: UInt64) -> TabAction? {
         guard flags & Hotkeys.relevant == Hotkeys.control else { return nil }
         switch keyCode {
         case Hotkeys.left: return .select(.left)
         case Hotkeys.right: return .select(.right)
+        case Hotkeys.up: return .desktop(.previous)
+        case Hotkeys.down: return .desktop(.next)
         default: return nil
         }
     }
 
     public static let commandModifiers: UInt64 = Hotkeys.control | Hotkeys.option
-
-    /// ⌃⌥↑ / ⌃⌥↓ are common window-tiling shortcuts, so they are swallowed in wrapped windows when `super` is ⌃⌥.
-    /// Other supers are left alone because they select or navigate text.
-    public static func isSuppressed(keyCode: Int64, flags: UInt64, superKey: UInt64) -> Bool {
-        guard superKey == commandModifiers, keyCode == Hotkeys.up || keyCode == Hotkeys.down else { return false }
-        return flags & Hotkeys.relevant == superKey
-    }
 
     private static func command(keyCode: Int64, flags: UInt64) -> TabAction? {
         switch (flags & Hotkeys.relevant, keyCode) {
@@ -869,15 +921,26 @@ public enum TabHotkeys {
         case (commandModifiers, Hotkeys.zeroKey): return .split(.resetRatio)
         case (commandModifiers, Hotkeys.tKey): return .openAppPicker
         case (commandModifiers, Hotkeys.kKey): return .openQuickSwitcher
+        case (commandModifiers, Hotkeys.up): return .moveToDesktop(.previous)
+        case (commandModifiers, Hotkeys.down): return .moveToDesktop(.next)
         default: return nil
         }
+    }
+
+    /// Whether DeskTabs takes its shortcuts now, or leaves them to other apps. `focusedIsTab` is nil when no window has
+    /// focus or its app hasn't said which one does, as right after a desktop switch.
+    public static func takesKeys(focusedIsTab: Bool?, frontAppHasTab: Bool, barIsKey: Bool) -> Bool {
+        barIsKey || (focusedIsTab ?? frontAppHasTab)
     }
 
     public static func action(keyCode: Int64, flags: UInt64, superKey: UInt64) -> TabAction? {
         if let ctrl = ctrlArrow(keyCode: keyCode, flags: flags) { return ctrl }
         if let command = command(keyCode: keyCode, flags: flags) { return command }
-        guard superKey != 0 else { return nil }
         let held = flags & Hotkeys.relevant
+        if held == Hotkeys.control, let digit = digitKeyCodes.first(where: { $0.keyCode == keyCode })?.number {
+            return .selectTab(digit)
+        }
+        guard superKey != 0 else { return nil }
         guard held & superKey == superKey else { return nil }
         let extra = held & ~superKey
 
@@ -910,6 +973,7 @@ public enum TabBarKeyAction: Equatable, Sendable {
     case split(SplitCommand)
     case openAppPicker
     case openQuickSwitcher
+    case desktop(DesktopStep)
     case activate
     case dismiss
 }
@@ -919,6 +983,10 @@ public enum TabBarKeys {
         let held = flags & Hotkeys.relevant
         if held == 0, let digit = TabHotkeys.digitKeyCodes.first(where: { $0.keyCode == keyCode })?.number {
             return .selectTab(digit)
+        }
+        if held == Hotkeys.control {
+            if keyCode == Hotkeys.up { return .desktop(.previous) }
+            if keyCode == Hotkeys.down { return .desktop(.next) }
         }
         switch keyCode {
         case Hotkeys.left, Hotkeys.up:
@@ -947,44 +1015,52 @@ public enum TabBarKeys {
     }
 }
 
-/// Converts a multi-finger horizontal swipe (`SwipeEvent`) into a single tab-switch step per gesture.
-/// Fingers moving right (+dx) move to the left tab; fingers moving left (-dx) move right.
+/// What one swipe does.
+public enum SwipeStep: Equatable, Sendable {
+    case tab(TabSide)
+    case desktop(DesktopStep)
+}
+
+/// Converts a multi-finger swipe (`SwipeEvent`) into a single step per gesture, as if the fingers pushed the content:
+/// right shows the tab to the left, left the tab to the right, up the next desktop, and down the previous one.
 public struct TabSwipeSwitcher: Sendable {
     public var distanceThreshold: CGFloat
     public var velocityThreshold: CGFloat
 
     private var active = false
     private var triggered = false
-    private var accumulatedDX: CGFloat = 0
+    private var axis = SwipeAxis.horizontal
+    private var distance: CGFloat = 0
 
     public init(distanceThreshold: CGFloat = 24, velocityThreshold: CGFloat = 140) {
         self.distanceThreshold = distanceThreshold
         self.velocityThreshold = velocityThreshold
     }
 
-    public mutating func feed(_ event: SwipeEvent) -> TabSide? {
+    public mutating func feed(_ event: SwipeEvent) -> SwipeStep? {
         switch event {
-        case .began:
+        case .began(let axis):
             active = true
             triggered = false
-            accumulatedDX = 0
+            self.axis = axis
+            distance = 0
             return nil
-        case .moved(let dx):
+        case .moved(let delta):
             guard active, !triggered else { return nil }
-            accumulatedDX += dx
-            if abs(accumulatedDX) >= distanceThreshold {
+            distance += delta
+            if abs(distance) >= distanceThreshold {
                 triggered = true
-                return accumulatedDX > 0 ? .left : .right
+                return step(forward: distance < 0)
             }
             return nil
         case .ended(let velocity):
             defer { reset() }
             guard active, !triggered else { return nil }
             if abs(velocity) >= velocityThreshold {
-                return velocity > 0 ? .left : .right
+                return step(forward: velocity < 0)
             }
-            if abs(accumulatedDX) >= distanceThreshold * 0.5 {
-                return accumulatedDX > 0 ? .left : .right
+            if abs(distance) >= distanceThreshold * 0.5 {
+                return step(forward: distance < 0)
             }
             return nil
         case .cancelled, .touchedDown, .lifted:
@@ -996,6 +1072,13 @@ public struct TabSwipeSwitcher: Sendable {
     public mutating func reset() {
         active = false
         triggered = false
-        accumulatedDX = 0
+        distance = 0
+    }
+
+    private func step(forward: Bool) -> SwipeStep {
+        switch axis {
+        case .horizontal: return .tab(forward ? .right : .left)
+        case .vertical: return .desktop(forward ? .next : .previous)
+        }
     }
 }

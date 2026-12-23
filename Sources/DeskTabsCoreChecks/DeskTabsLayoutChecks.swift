@@ -114,19 +114,23 @@ func runDeskTabsLayoutChecks() {
     checkEqual(TabHotkeys.action(keyCode: Hotkeys.right, flags: sup | Hotkeys.shift, superKey: sup), .swap(.right), "super+shift+right swaps right")
     for (code, num) in TabHotkeys.digitKeyCodes {
         checkEqual(TabHotkeys.action(keyCode: code, flags: sup, superKey: sup), .selectTab(num), "super+\(num) selects tab \(num)")
+        checkEqual(TabHotkeys.action(keyCode: code, flags: Hotkeys.control, superKey: Hotkeys.command), .selectTab(num), "ctrl+\(num) selects tab \(num) with any super")
+        checkEqual(TabHotkeys.action(keyCode: code, flags: Hotkeys.control | Hotkeys.shift, superKey: sup), nil, "ctrl+shift+\(num) is left to the app")
     }
     checkEqual(TabHotkeys.action(keyCode: 18, flags: sup | Hotkeys.shift, superKey: sup), nil, "extra shift does not match digit")
+
+    // Who gets the shortcuts: a tiling app may use the same keys, so none may slip through while tabs are in use
+    check(TabHotkeys.takesKeys(focusedIsTab: true, frontAppHasTab: true, barIsKey: false), "a tab's window takes shortcuts")
+    check(!TabHotkeys.takesKeys(focusedIsTab: false, frontAppHasTab: true, barIsKey: false), "another window keeps its own shortcuts")
+    check(TabHotkeys.takesKeys(focusedIsTab: false, frontAppHasTab: false, barIsKey: true), "an empty desktop's bar takes shortcuts")
+    check(TabHotkeys.takesKeys(focusedIsTab: nil, frontAppHasTab: true, barIsKey: false), "a tab's app that hasn't reported focus yet takes shortcuts")
+    check(!TabHotkeys.takesKeys(focusedIsTab: nil, frontAppHasTab: false, barIsKey: false), "an app without tabs keeps its shortcuts")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.left, flags: Hotkeys.control), .select(.left), "ctrl+left switches to previous tab")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.right, flags: Hotkeys.control), .select(.right), "ctrl+right switches to next tab")
-    checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.up, flags: Hotkeys.control), nil, "ctrl+up stays native Mission Control")
+    checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.up, flags: Hotkeys.control), .desktop(.previous), "ctrl+up goes to the previous desktop")
+    checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.down, flags: Hotkeys.control), .desktop(.next), "ctrl+down goes to the next desktop")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.left, flags: Hotkeys.control | Hotkeys.command), nil, "ctrl+cmd+left is not plain ctrl+arrow")
     checkEqual(TabHotkeys.action(keyCode: Hotkeys.right, flags: Hotkeys.control, superKey: sup), .select(.right), "ctrl+right works with any superKey")
-    check(TabHotkeys.isSuppressed(keyCode: Hotkeys.up, flags: sup, superKey: sup), "super+up is suppressed while DeskTabs is active")
-    check(TabHotkeys.isSuppressed(keyCode: Hotkeys.down, flags: sup, superKey: sup), "super+down is suppressed while DeskTabs is active")
-    check(!TabHotkeys.isSuppressed(keyCode: Hotkeys.up, flags: Hotkeys.control, superKey: sup), "ctrl+up is not suppressed when super is ctrl+opt")
-    check(!TabHotkeys.isSuppressed(keyCode: Hotkeys.up, flags: sup | Hotkeys.shift, superKey: sup), "super+shift+up is not suppressed")
-    check(!TabHotkeys.isSuppressed(keyCode: Hotkeys.left, flags: sup, superKey: sup), "super+left is not suppressed")
-    check(!TabHotkeys.isSuppressed(keyCode: Hotkeys.up, flags: sup, superKey: 0), "superKey 0 suppresses nothing")
 
     // TabBarKeys
     checkEqual(TabBarKeys.action(keyCode: Hotkeys.left, flags: 0), .select(.left), "bar left selects previous")
@@ -137,13 +141,20 @@ func runDeskTabsLayoutChecks() {
 
     // TabSwipeSwitcher
     var switcher = TabSwipeSwitcher(distanceThreshold: 24, velocityThreshold: 140)
-    check(switcher.feed(.began) == nil, "began emits nothing")
-    check(switcher.feed(.moved(dx: -10)) == nil, "small move does not trigger")
-    checkEqual(switcher.feed(.moved(dx: -20)), .right, "fingers left past threshold switches to right tab")
-    check(switcher.feed(.moved(dx: -40)) == nil, "further movement in same gesture does not double-trigger")
+    check(switcher.feed(.began(.horizontal)) == nil, "began emits nothing")
+    check(switcher.feed(.moved(by: -10)) == nil, "small move does not trigger")
+    checkEqual(switcher.feed(.moved(by: -20)), .tab(.right), "fingers left past threshold switches to right tab")
+    check(switcher.feed(.moved(by: -40)) == nil, "further movement in same gesture does not double-trigger")
     check(switcher.feed(.ended(velocity: -300)) == nil, "ended after trigger does not re-trigger")
-    check(switcher.feed(.began) == nil, "second gesture begins cleanly")
-    checkEqual(switcher.feed(.ended(velocity: 200)), .left, "quick flick right switches to left tab")
+    check(switcher.feed(.began(.horizontal)) == nil, "second gesture begins cleanly")
+    checkEqual(switcher.feed(.ended(velocity: 200)), .tab(.left), "quick flick right switches to left tab")
+    _ = switcher.feed(.began(.vertical))
+    checkEqual(switcher.feed(.moved(by: -30)), .desktop(.next), "fingers up goes to the next desktop")
+    check(switcher.feed(.moved(by: -200)) == nil, "one desktop per swipe")
+    _ = switcher.feed(.ended(velocity: -300))
+    _ = switcher.feed(.began(.vertical))
+    checkEqual(switcher.feed(.moved(by: 30)), .desktop(.previous), "fingers down goes to the previous desktop")
+    _ = switcher.feed(.cancelled)
 
     // Split view in TabStrip: setSplit, adjacency, insert, swap, move, ratio, remove
     var splitStrip = TabStrip()
@@ -469,8 +480,29 @@ func runCommandShortcutChecks() {
             checkEqual(TabHotkeys.action(keyCode: key, flags: superKey, superKey: superKey), nil, "a single-key super leaves key \(key) to the app")
         }
         checkEqual(TabHotkeys.action(keyCode: Hotkeys.tKey, flags: ctrlOpt, superKey: superKey), .openAppPicker, "ctrl+opt+T works with any super")
-        for arrow in [Hotkeys.up, Hotkeys.down] {
-            check(!TabHotkeys.isSuppressed(keyCode: arrow, flags: superKey, superKey: superKey), "a single-key super leaves up and down to the app")
+        for arrow in [Hotkeys.up, Hotkeys.down] where superKey != Hotkeys.control {   // ⌃↑/↓ always switch desktops
+            checkEqual(TabHotkeys.action(keyCode: arrow, flags: superKey, superKey: superKey), nil, "a single-key super leaves up and down to the app")
         }
     }
+    for superKey in [ctrlOpt, Hotkeys.command, Hotkeys.shift] {
+        checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: ctrlOpt, superKey: superKey), .moveToDesktop(.previous), "ctrl+opt+up takes the tab to the previous desktop")
+        checkEqual(TabHotkeys.action(keyCode: Hotkeys.down, flags: ctrlOpt, superKey: superKey), .moveToDesktop(.next), "ctrl+opt+down takes the tab to the next desktop")
+    }
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: Hotkeys.control, superKey: ctrlOpt), .desktop(.previous), "ctrl+up changes desktop whatever super is")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: ctrlOpt | Hotkeys.shift, superKey: ctrlOpt), nil, "ctrl+opt+shift+up is left alone")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.up, flags: Hotkeys.control), .desktop(.previous), "previous desktop works when the bar has focus")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: Hotkeys.control), .desktop(.next), "next desktop works when the bar has focus")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: 0), .select(.right), "plain down still moves along the tabs")
+}
+
+func runDesktopSwitcherLayoutChecks() {
+    let bar = CGSize(width: 1000, height: 42), side = CGSize(width: 200, height: 800)
+    let s = TabBarLayout.switcherFrame(in: bar, position: .top, idealWidth: 90)
+    checkEqual(s, CGRect(x: 8, y: 7, width: 90, height: 28), "sits at the start of a horizontal bar")
+    checkEqual(TabBarLayout.leadingAccessoryLength(switcherFrame: s, position: .top), 98, "tabs start after it")
+    checkEqual(TabBarLayout.switcherFrame(in: bar, position: .top, idealWidth: 400).width, 160, "long names truncate")
+    checkEqual(TabBarLayout.switcherFrame(in: bar, position: .top, idealWidth: 20).width, 72, "short names keep a clickable width")
+    let v = TabBarLayout.switcherFrame(in: side, position: .left, idealWidth: 90)
+    checkEqual(v, CGRect(x: 8, y: 6, width: 184, height: 28), "fills the top of a sidebar")
+    checkEqual(TabBarLayout.leadingAccessoryLength(switcherFrame: v, position: .left), 34, "sidebar tabs start below it")
 }

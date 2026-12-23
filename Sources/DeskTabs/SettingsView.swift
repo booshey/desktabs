@@ -37,7 +37,7 @@ struct SettingsView: View {
                 LabeledContent("Toggle DeskTabs") {
                     ShortcutRecorder(shortcut: $settings.toggleShortcut)
                 }
-                Picker("Switch tabs with trackpad", selection: $settings.swipeFingers) {
+                Picker("Switch tabs and desktops with trackpad", selection: $settings.swipeFingers) {
                     Text("Four fingers").tag(4)
                     Text("Three fingers").tag(3)
                     Text("Off").tag(0)
@@ -50,11 +50,16 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     ShortcutHint(keys: "⌃← / ⌃→", detail: "Switch to previous or next window tab (replaces desktop switch while active)")
+                    ShortcutHint(keys: "⌃↑ / ⌃↓", detail: "Go to the previous or next desktop (replaces Mission Control while active)")
+                    ShortcutHint(keys: "⌃⌥↑ / ↓", detail: "Take the active tab to the previous or next desktop")
                     ShortcutHint(keys: "\(settings.hotkeyModifier.symbols)← / →", detail: "Reorder active tab or move it across displays")
-                    ShortcutHint(keys: "\(settings.hotkeyModifier.symbols)1–9", detail: "Jump to tab 1–8, or 9 for the last tab")
+                    ShortcutHint(keys: "⌃1–9", detail: "Jump to tab 1–8, or 9 for the last tab (\(settings.hotkeyModifier.symbols)1–9 works too)")
                     ShortcutHint(keys: "⌃⌥\\", detail: "Toggle side-by-side split view (add ⇧ to swap panes)")
                     ShortcutHint(keys: "⌃⌥[ / ] / 0", detail: "Resize split panes or reset to 50 / 50 (or drag divider)")
                     ShortcutHint(keys: "⌃⌥T / K", detail: "Open new-tab app picker (T) or unified quick switcher (K)")
+                    if settings.swipeFingers != 0 {
+                        ShortcutHint(keys: "Swipe", detail: "Left or right for tabs, up or down for desktops (replaces Mission Control for that number of fingers)")
+                    }
                     ShortcutHint(keys: "Mouse", detail: "Drag to reorder; middle-click to close; double-click bar to open app; ⌥-click a tab to split right; right-click to pin or split")
                 }
                 .padding(.vertical, 2)

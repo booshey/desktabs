@@ -115,6 +115,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tabBar?.openQuickSwitcher(onDisplay: displayID)
         }
 
+        ctrl.onEmptyDesktop = { [weak tabBar] displayID in
+            tabBar?.focusBar(onDisplay: displayID)
+        }
+
+        tabBar.onBarKeyChanged = { [weak ctrl] isKey, displayID in
+            ctrl?.barKeyChanged(isKey, onDisplay: displayID)
+        }
+
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
             _ = ctrl?.select(windowID: windowID, onDisplay: displayID)
         }
@@ -136,6 +144,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         tabBar.onTogglePin = { [weak ctrl] windowID, displayID in
             _ = ctrl?.togglePin(windowID: windowID, onDisplay: displayID)
         }
+        tabBar.onDesktopCommand = { [weak ctrl] command, displayID in
+            ctrl?.performDesktop(command, onDisplay: displayID)
+        }
         tabBar.titleLookup = { [weak ctrl] windowID in
             ctrl?.windowTitle(for: windowID)
         }
@@ -144,9 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.toggleEnabled()
         }
         eventTap.onTabHotkey = { [weak ctrl] action in
-            guard let ctrl else { return }
-            if let focused = AppDelegate.focusedWindow(), ctrl.perform(action, on: focused) { return }
-            _ = ctrl.performOnActiveDisplay(action)
+            _ = ctrl?.perform(action)
         }
         eventTap.onMouseUp = { [weak ctrl] in
             ctrl?.mouseUp()

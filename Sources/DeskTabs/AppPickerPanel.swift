@@ -32,6 +32,16 @@ enum AppPickerMode {
 struct SwitcherTab {
     let item: TabBarItemState
     let displayID: UInt32
+    /// Set when the window is on a desktop that isn't showing.
+    let desktopName: String?
+
+    var isActive: Bool { item.isActive && desktopName == nil }
+
+    /// The app, unless the title already names it, and the desktop to switch to.
+    var detail: String {
+        let app = item.appName == item.displayTitle ? "" : item.appName
+        return [app, desktopName ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 /// Where the picker appears. Rects are in AX coordinates.
@@ -436,7 +446,7 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
         switch mode {
         case .quickSwitcher(let tabs):
             let tabPairs = tabs.map {
-                (primary: $0.item.displayTitle, secondary: $0.item.appName)
+                (primary: $0.item.displayTitle, secondary: $0.detail)
             }
             let matchedTabs = AppPickerFilter.matchingIndices(in: tabPairs, query: query).map { tabs[$0] }
             if !matchedTabs.isEmpty {
@@ -513,7 +523,7 @@ final class AppPickerPanel: NSPanel, NSTextFieldDelegate {
             case .tab(let tab):
                 let idx = selectableCounter
                 selectableCounter += 1
-                let row = AppPickerRowView(tab: tab.item)
+                let row = AppPickerRowView(tab: tab)
                 row.accentColor = accentColor
                 row.isHighlightedRow = idx == selectedIndex
                 row.onHover = { [weak self] in
@@ -793,14 +803,12 @@ private final class AppPickerRowView: NSView {
         if app.isRunning { setAccessibilityValue("running") }
     }
 
-    init(tab: TabBarItemState) {
+    init(tab: SwitcherTab) {
         self.showsStatusDot = tab.isActive
         self.marksActiveTab = tab.isActive
         self.supportsNewWindowButton = false
         super.init(frame: .zero)
-        let primary = tab.displayTitle
-        let secondary = (!tab.appName.isEmpty && tab.appName != primary) ? tab.appName : ""
-        setupCommon(icon: tab.appIcon, primary: primary, secondary: secondary)
+        setupCommon(icon: tab.item.appIcon, primary: tab.item.displayTitle, secondary: tab.detail)
         if tab.isActive { setAccessibilityValue("active tab") }
     }
 
