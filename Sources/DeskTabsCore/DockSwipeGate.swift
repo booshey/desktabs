@@ -1,7 +1,7 @@
 import Foundation
 
-/// Decides which Dock-swipe events (type 30) to drop so a DeskTabs swipe does not also switch desktops: every event
-/// of a horizontal Dock swipe whose began arrived while DeskTabs' swipe finger count was down, through its ended or
+/// Decides which Dock-swipe events (type 30) to drop so a DeskTabs swipe does not also switch macOS desktops or
+/// open Mission Control: every event of a horizontal or vertical Dock swipe (not a pinch) whose began arrived while DeskTabs' swipe finger count was down, through its ended or
 /// cancelled phase.
 public struct DockSwipeGate: Sendable {
     public static let phaseBegan: Int64 = 1, phaseEnded: Int64 = 4, phaseCancelled: Int64 = 8
@@ -12,7 +12,7 @@ public struct DockSwipeGate: Sendable {
 
     public init() {}
 
-    public mutating func shouldDrop(isDockSwipe: Bool, horizontal: Bool, phase: Int64, armed: Bool,
+    public mutating func shouldDrop(isDockSwipe: Bool, isSwipe: Bool, phase: Int64, armed: Bool,
                                     now: TimeInterval) -> Bool {
         guard isDockSwipe else { return false }
         if swallowing, now - last > Self.swallowTimeout || phase == Self.phaseBegan { swallowing = false }
@@ -21,7 +21,7 @@ public struct DockSwipeGate: Sendable {
             if phase == Self.phaseEnded || phase == Self.phaseCancelled { swallowing = false }
             return true
         }
-        guard phase == Self.phaseBegan, horizontal, armed else { return false }
+        guard phase == Self.phaseBegan, isSwipe, armed else { return false }
         swallowing = true
         last = now
         return true

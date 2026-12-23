@@ -19,7 +19,8 @@ struct TapSettings: Sendable {
 
 /// Session event tap on its own high-priority thread: captures DeskTabs keyboard shortcuts (`⌃←/→`, `super + ←/→`,
 /// `super + ⇧ + ←/→`, `super + 1–9`, global toggle), watches left-mouse-up for window drag settle, and runs the
-/// multi-finger trackpad touch source + Dock-swipe gate so 3-/4-finger horizontal swipes switch tabs instead of desktops.
+/// multi-finger trackpad touch source + Dock-swipe gate so 3-/4-finger swipes switch tabs and DeskTabs desktops instead
+/// of macOS desktops and Mission Control.
 final class EventTapService: @unchecked Sendable {
     var onToggle: (@MainActor () -> Void)?
     var onTabHotkey: (@MainActor (TabAction) -> Void)?
@@ -125,7 +126,7 @@ final class EventTapService: @unchecked Sendable {
         guard let dockTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                               eventsOfInterest: 1 << Self.dockEventType, callback: callback,
                                               userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            log.error("Dock-swipe tap creation failed; tab swipes may also switch desktops")
+            log.error("Dock-swipe tap creation failed; swipes may also switch macOS desktops or open Mission Control")
             return
         }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, dockTap, 0), .commonModes)
@@ -207,9 +208,10 @@ final class EventTapService: @unchecked Sendable {
             let fresh = now - s.lastFeed < Self.freshFrame
             if s.tracker.isSwiping, now - s.lastFeed > Self.staleSwipe { deliver(s.tracker.reset(), &s) }
             let armed = s.tracker.isArmed && fresh
-            let drop = s.gate.shouldDrop(isDockSwipe: isDockSwipe, horizontal: motion == Self.horizontalMotion,
-                                         phase: phase, armed: armed, now: now)
-            if !drop, isDockSwipe, armed, phase == DockSwipeGate.phaseBegan, motion == Self.verticalMotion {
+            let isSwipe = motion == Self.horizontalMotion || motion == Self.verticalMotion
+            let drop = s.gate.shouldDrop(isDockSwipe: isDockSwipe, isSwipe: isSwipe, phase: phase, armed: armed, now: now)
+            // A pinch (Launchpad, Show Desktop) stays with macOS.
+            if !drop, isDockSwipe, armed, phase == DockSwipeGate.phaseBegan {
                 deliver(s.tracker.reject(), &s)
             }
             return drop
@@ -244,30 +246,33 @@ final class EventTapService: @unchecked Sendable {
     }
 
     private final class PendingMove: @unchecked Sendable {
-        var dx: CGFloat
-        init(dx: CGFloat) { self.dx = dx }
+        var distance: CGFloat
+        init(_ distance: CGFloat) { self.distance = distance }
     }
 
     private func deliver(_ events: [SwipeEvent], _ s: inout SwipeState) {
         guard let onSwipe else { return }
         for event in events {
-            guard case .moved(let dx) = event else {
+            guard case .moved(let distance) = event else {
                 s.pendingMove = nil
                 DispatchQueue.main.async { [self] in
-                    if event == .began || event == .touchedDown { watchSwipe() }
+                    switch event {
+                    case .began, .touchedDown: watchSwipe()
+                    default: break
+                    }
                     MainActor.assumeIsolated { onSwipe(event, Self.pointer) }
                 }
                 continue
             }
-            if let pending = s.pendingMove { pending.dx += dx; continue }
-            let pending = PendingMove(dx: dx)
+            if let pending = s.pendingMove { pending.distance += distance; continue }
+            let pending = PendingMove(distance)
             s.pendingMove = pending
             DispatchQueue.main.async { [swipe] in
-                let dx = swipe.withLock { s in
+                let distance = swipe.withLock { s in
                     if s.pendingMove === pending { s.pendingMove = nil }
-                    return pending.dx
+                    return pending.distance
                 }
-                MainActor.assumeIsolated { onSwipe(.moved(dx: dx), Self.pointer) }
+                MainActor.assumeIsolated { onSwipe(.moved(by: distance), Self.pointer) }
             }
         }
     }

@@ -138,13 +138,20 @@ func runDeskTabsLayoutChecks() {
 
     // TabSwipeSwitcher
     var switcher = TabSwipeSwitcher(distanceThreshold: 24, velocityThreshold: 140)
-    check(switcher.feed(.began) == nil, "began emits nothing")
-    check(switcher.feed(.moved(dx: -10)) == nil, "small move does not trigger")
-    checkEqual(switcher.feed(.moved(dx: -20)), .right, "fingers left past threshold switches to right tab")
-    check(switcher.feed(.moved(dx: -40)) == nil, "further movement in same gesture does not double-trigger")
+    check(switcher.feed(.began(.horizontal)) == nil, "began emits nothing")
+    check(switcher.feed(.moved(by: -10)) == nil, "small move does not trigger")
+    checkEqual(switcher.feed(.moved(by: -20)), .tab(.right), "fingers left past threshold switches to right tab")
+    check(switcher.feed(.moved(by: -40)) == nil, "further movement in same gesture does not double-trigger")
     check(switcher.feed(.ended(velocity: -300)) == nil, "ended after trigger does not re-trigger")
-    check(switcher.feed(.began) == nil, "second gesture begins cleanly")
-    checkEqual(switcher.feed(.ended(velocity: 200)), .left, "quick flick right switches to left tab")
+    check(switcher.feed(.began(.horizontal)) == nil, "second gesture begins cleanly")
+    checkEqual(switcher.feed(.ended(velocity: 200)), .tab(.left), "quick flick right switches to left tab")
+    _ = switcher.feed(.began(.vertical))
+    checkEqual(switcher.feed(.moved(by: -30)), .desktop(.next), "fingers up goes to the next desktop")
+    check(switcher.feed(.moved(by: -200)) == nil, "one desktop per swipe")
+    _ = switcher.feed(.ended(velocity: -300))
+    _ = switcher.feed(.began(.vertical))
+    checkEqual(switcher.feed(.moved(by: 30)), .desktop(.previous), "fingers down goes to the previous desktop")
+    _ = switcher.feed(.cancelled)
 
     // Split view in TabStrip: setSplit, adjacency, insert, swap, move, ratio, remove
     var splitStrip = TabStrip()

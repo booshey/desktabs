@@ -37,6 +37,8 @@ Let people create several desktops, each with its own set of tabbed windows, and
 
 **Switching.** From the menu, or `⌃⌥↑` (previous) and `⌃⌥↓` (next), stopping at the ends. Tabs and windows swap together. Each desktop keeps its order, pins, split and active tab. The shortcuts are fixed, like `⌃⌥T` and `⌃⌥K`, whatever `super` is set to. **(my call)** This means people who changed `super` lose `⌃⌥↑`/`⌃⌥↓` in window-tiling apps while a DeskTabs window is focused.
 
+**Swiping.** With the finger count set for tab swipes, up goes to the next desktop and down to the previous one, one per swipe. Direction follows the tab swipes: the fingers push the content. **(my call)** macOS never sees those swipes while DeskTabs is on, so they don't open Mission Control or App Exposé, even with one desktop. Pinches still reach macOS.
+
 **Empty desktop.** The bar and frame stay, with "No windows on Personal" and "Press + to open an app". The bar takes keyboard focus, so typing can't reach a hidden window. With only one desktop, an empty display still hides the bar, as today.
 
 **New windows** join the desktop that is showing when they appear.

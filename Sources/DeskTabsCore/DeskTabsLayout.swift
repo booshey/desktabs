@@ -1007,44 +1007,52 @@ public enum TabBarKeys {
     }
 }
 
-/// Converts a multi-finger horizontal swipe (`SwipeEvent`) into a single tab-switch step per gesture.
-/// Fingers moving right (+dx) move to the left tab; fingers moving left (-dx) move right.
+/// What one swipe does.
+public enum SwipeStep: Equatable, Sendable {
+    case tab(TabSide)
+    case desktop(DesktopStep)
+}
+
+/// Converts a multi-finger swipe (`SwipeEvent`) into a single step per gesture, as if the fingers pushed the content:
+/// right shows the tab to the left, left the tab to the right, up the next desktop, and down the previous one.
 public struct TabSwipeSwitcher: Sendable {
     public var distanceThreshold: CGFloat
     public var velocityThreshold: CGFloat
 
     private var active = false
     private var triggered = false
-    private var accumulatedDX: CGFloat = 0
+    private var axis = SwipeAxis.horizontal
+    private var distance: CGFloat = 0
 
     public init(distanceThreshold: CGFloat = 24, velocityThreshold: CGFloat = 140) {
         self.distanceThreshold = distanceThreshold
         self.velocityThreshold = velocityThreshold
     }
 
-    public mutating func feed(_ event: SwipeEvent) -> TabSide? {
+    public mutating func feed(_ event: SwipeEvent) -> SwipeStep? {
         switch event {
-        case .began:
+        case .began(let axis):
             active = true
             triggered = false
-            accumulatedDX = 0
+            self.axis = axis
+            distance = 0
             return nil
-        case .moved(let dx):
+        case .moved(let delta):
             guard active, !triggered else { return nil }
-            accumulatedDX += dx
-            if abs(accumulatedDX) >= distanceThreshold {
+            distance += delta
+            if abs(distance) >= distanceThreshold {
                 triggered = true
-                return accumulatedDX > 0 ? .left : .right
+                return step(forward: distance < 0)
             }
             return nil
         case .ended(let velocity):
             defer { reset() }
             guard active, !triggered else { return nil }
             if abs(velocity) >= velocityThreshold {
-                return velocity > 0 ? .left : .right
+                return step(forward: velocity < 0)
             }
-            if abs(accumulatedDX) >= distanceThreshold * 0.5 {
-                return accumulatedDX > 0 ? .left : .right
+            if abs(distance) >= distanceThreshold * 0.5 {
+                return step(forward: distance < 0)
             }
             return nil
         case .cancelled, .touchedDown, .lifted:
@@ -1056,6 +1064,13 @@ public struct TabSwipeSwitcher: Sendable {
     public mutating func reset() {
         active = false
         triggered = false
-        accumulatedDX = 0
+        distance = 0
+    }
+
+    private func step(forward: Bool) -> SwipeStep {
+        switch axis {
+        case .horizontal: return .tab(forward ? .right : .left)
+        case .vertical: return .desktop(forward ? .next : .previous)
+        }
     }
 }

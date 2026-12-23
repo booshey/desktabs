@@ -740,11 +740,14 @@ final class DeskTabsController {
             onSwipeBegan?()
             swipeDisplayID = Displays.display(containing: point, in: ScreenModel.current())?.id
         }
-        guard let side = swipeSwitcher.feed(event) else { return }
+        guard let step = swipeSwitcher.feed(event) else { return }
         let displays = ScreenModel.current()
         let displayID = swipeDisplayID ?? Displays.display(containing: point, in: displays)?.id ?? displays.first?.id
         guard let displayID else { return }
-        _ = stepTab(toward: side, onDisplay: displayID, crossesDisplays: false)
+        switch step {
+        case .tab(let side): _ = stepTab(toward: side, onDisplay: displayID, crossesDisplays: false)
+        case .desktop(let step): _ = performDesktop(.step(step), onDisplay: displayID)
+        }
     }
 
     /// Global shortcuts (`⌃←/→`, `super + ←/→`, `super + ⇧ + ←/→`, `super + 1–9`, split shortcuts).

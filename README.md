@@ -27,7 +27,7 @@ DeskTabs will ask for Accessibility access, which it needs to arrange your windo
   - `⌃⌥\` toggles split view, `⌃⌥⇧\` swaps panes, `⌃⌥[` / `⌃⌥]` resize, `⌃⌥0` resets to 50 / 50
   - `⌃⌥T` opens the app picker, `⌃⌥K` the quick switcher
   - `⌃⌥↑` / `⌃⌥↓` goes to the previous or next desktop
-  - 3- or 4-finger horizontal trackpad swipe switches tabs without triggering macOS desktop switching
+  - 3- or 4-finger trackpad swipe: left or right switches tabs, up goes to the next desktop and down to the previous one. While DeskTabs is on, these replace macOS desktop switching, Mission Control and App Exposé for that number of fingers
   - Click the tab bar background to navigate tabs directly with plain `←` / `→`, `1–9`, `Return`, and `Esc`
 - **Non-destructive** — Turning DeskTabs off or quitting restores every wrapped window back to its original frame.
 

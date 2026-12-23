@@ -37,7 +37,7 @@ struct SettingsView: View {
                 LabeledContent("Toggle DeskTabs") {
                     ShortcutRecorder(shortcut: $settings.toggleShortcut)
                 }
-                Picker("Switch tabs with trackpad", selection: $settings.swipeFingers) {
+                Picker("Switch tabs and desktops with trackpad", selection: $settings.swipeFingers) {
                     Text("Four fingers").tag(4)
                     Text("Three fingers").tag(3)
                     Text("Off").tag(0)
@@ -55,6 +55,9 @@ struct SettingsView: View {
                     ShortcutHint(keys: "⌃⌥\\", detail: "Toggle side-by-side split view (add ⇧ to swap panes)")
                     ShortcutHint(keys: "⌃⌥[ / ] / 0", detail: "Resize split panes or reset to 50 / 50 (or drag divider)")
                     ShortcutHint(keys: "⌃⌥T / K", detail: "Open new-tab app picker (T) or unified quick switcher (K)")
+                    if settings.swipeFingers != 0 {
+                        ShortcutHint(keys: "Swipe", detail: "Left or right for tabs, up or down for desktops (replaces Mission Control for that number of fingers)")
+                    }
                     ShortcutHint(keys: "Mouse", detail: "Drag to reorder; middle-click to close; double-click bar to open app; ⌥-click a tab to split right; right-click to pin or split")
                 }
                 .padding(.vertical, 2)
