@@ -11,9 +11,10 @@ public enum WindowRehome {
         case join(display: UInt32)
     }
 
+    /// `isParked` windows belong to a desktop that isn't showing, so where they sit says nothing about their group.
     public static func decide(frame: CGRect, space: UInt64?, groupSpace: UInt64, groupDisplay: UInt32,
-                              arriving: Bool, displays: [Display]) -> Decision {
-        guard !arriving else { return .stay }
+                              arriving: Bool, isParked: Bool = false, displays: [Display]) -> Decision {
+        guard !arriving, !isParked else { return .stay }
         if let space, space != groupSpace { return .resync }
         guard let other = display(holdingMostOf: frame, in: displays), other.id != groupDisplay else { return .stay }
         return .join(display: other.id)

@@ -1,0 +1,62 @@
+import CoreGraphics
+import DeskTabsCore
+
+func runDesktopListChecks() {
+    var l = DesktopList()
+    checkEqual(l.items.map(\.name), ["Desktop 1"], "starts with one desktop")
+    checkEqual(l.remove(id: l.activeID), nil, "the last desktop can't be removed")
+    let work = l.activeID
+    let personal = l.add(name: "  Personal ")
+    checkEqual(l.items.last?.name, "Personal", "names are trimmed")
+    checkEqual(l.activeID, work, "adding doesn't switch")
+    let third = l.add(name: "   ")
+    checkEqual(l.items.last?.name, "Desktop 3", "a blank name uses the suggestion")
+    check(l.rename(id: third, to: String(repeating: "a", count: 60)), "rename works")
+    checkEqual(l.items.last?.name.count, 40, "names are capped at 40")
+    check(!l.rename(id: third, to: " "), "a blank rename is ignored")
+    checkEqual(l.neighbor(.previous), nil, "stops at the first desktop")
+    checkEqual(l.neighbor(.next), personal, "next desktop")
+    _ = l.select(id: personal)
+    checkEqual(l.remove(id: personal), third, "tabs go to the next desktop")
+    checkEqual(l.activeID, third, "removing the active desktop shows the destination")
+    checkEqual(l.remove(id: third), work, "removing the last in order goes to the previous one")
+    check(l.add(name: "New") != third, "IDs are never reused")
+    checkEqual(DesktopList(names: ["Work", "Home"]).active.name, "Work", "restored lists start on the first desktop")
+}
+
+func runAbsorbChecks() {
+    var a = TabStrip()
+    for id: UInt32 in [1, 2] { a.insert(id, at: a.items.count) }
+    var b = TabStrip()
+    for id: UInt32 in [3, 4, 5] { b.insert(id, at: b.items.count) }
+    b.togglePin(id: 3)
+    b.setSplit(left: 4, right: 5)
+    b.select(id: 5)
+    var merged = a
+    merged.absorb(b)
+    checkEqual(merged.items.map(\.id), [3, 1, 2, 4, 5], "absorbed pins join the pins, the rest go last")
+    checkEqual(merged.activeID, a.activeID, "the active tab stays")
+    checkEqual(merged.split, b.split, "a split survives when the destination has none")
+    var own = a
+    own.setSplit(left: 1, right: 2)
+    own.absorb(b)
+    checkEqual(own.split, SplitPair(leftID: 1, rightID: 2), "the destination's own split wins")
+    var empty = TabStrip()
+    empty.absorb(b)
+    checkEqual(empty.activeID, 5, "an empty strip takes the other's active tab")
+}
+
+func runParkingChecks() {
+    func screen(_ id: UInt32, _ x: CGFloat) -> Display {
+        let f = CGRect(x: x, y: 0, width: 1000, height: 800)
+        return Display(id: id, frame: f, visibleFrame: f)
+    }
+    let size = CGSize(width: 600, height: 500), left = screen(1, 0), right = screen(2, 1000)
+    checkEqual(TabBarLayout.parkedOrigin(for: size, on: left, among: [left]), CGPoint(x: 999, y: 799), "parks bottom right")
+    checkEqual(TabBarLayout.parkedOrigin(for: size, on: left, among: [left, right]), CGPoint(x: -599, y: 799),
+               "parks bottom left when a display is on the right")
+    let parked = CGRect(origin: CGPoint(x: 999, y: 799), size: size)
+    check(TabBarLayout.needsRescue(parked, displays: [left]), "a window left parked by a crash gets rescued")
+    checkEqual(WindowRehome.decide(frame: parked, space: 9, groupSpace: 1, groupDisplay: 1, arriving: false,
+                                   isParked: true, displays: [left, right]), .stay, "a parked window keeps its desktop")
+}

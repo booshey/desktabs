@@ -361,6 +361,17 @@ public struct TabStrip: Equatable, Sendable {
         }
     }
 
+    /// Adds another strip's tabs after this one's. Pins survive; the other split survives only if this strip has none.
+    public mutating func absorb(_ other: TabStrip) {
+        let active = activeID ?? other.activeID
+        for item in other.items {
+            insert(item.id, at: items.count)
+            if other.isPinned(item.id), !isPinned(item.id) { togglePin(id: item.id) }
+        }
+        if split == nil, let s = other.split { setSplit(left: s.leftID, right: s.rightID, ratio: s.ratio) }
+        if let active { select(id: active) }
+    }
+
     /// Initial adoption order: left to right by window minX, ties by window ID.
     public static func adopt(_ windows: [(id: UInt32, frame: CGRect)]) -> [UInt32] {
         windows
@@ -808,6 +819,22 @@ public enum TabBarLayout {
             return sum + (i.isNull ? 0 : i.width * i.height)
         }
         return onScreen < frame.width * frame.height * 0.05
+    }
+
+    /// Where a window on another desktop waits: a bottom corner of its display with 1 pt left on screen, so macOS
+    /// keeps it on that display. Uses the corner that covers the least of any other display, right on a tie.
+    public static func parkedOrigin(for size: CGSize, on display: Display, among displays: [Display]) -> CGPoint {
+        let y = display.frame.maxY - 1
+        let right = CGPoint(x: display.frame.maxX - 1, y: y)
+        let left = CGPoint(x: display.frame.minX - size.width + 1, y: y)
+        func covered(_ origin: CGPoint) -> CGFloat {
+            displays.reduce(0) { sum, d in
+                guard d.id != display.id else { return sum }
+                let i = d.frame.intersection(CGRect(origin: origin, size: size))
+                return sum + (i.isNull ? 0 : i.width * i.height)
+            }
+        }
+        return covered(left) < covered(right) ? left : right
     }
 
     /// Moves (and if needed shrinks) `frame` to lie inside `visible`.
