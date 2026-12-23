@@ -9,7 +9,8 @@ struct TabBarItemState {
     let appName: String
     let tabLabel: String
     let appIcon: NSImage?
-    let hasBadge: Bool
+    /// The app's active Dock badge label, or nil when it has none.
+    let badge: String?
     let isActive: Bool
     let isPinned: Bool
     let splitPane: SplitPane?
@@ -1139,14 +1140,16 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
 
     private let cardView = NSView()
     private let iconView = NSImageView()
-    private let badgeDot = NSView()
+    private let badgeView = NSView()
+    private let badgeCountLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let titleFadeMask = CAGradientLayer()
     private let pinIconView = NSImageView()
     private let closePill = NSView()
     private let closeIconView = NSImageView()
 
-    private var hasBadge = false
+    private var badge: String?
+    private var isConfigured = false
     private var isActiveTab = false
     private var isPinnedTab = false
     private var splitPane: SplitPane?
@@ -1174,11 +1177,6 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         iconView.imageScaling = .scaleProportionallyUpOrDown
         cardView.addSubview(iconView)
 
-        badgeDot.wantsLayer = true
-        badgeDot.layer?.masksToBounds = true
-        badgeDot.isHidden = true
-        cardView.addSubview(badgeDot)
-
         titleLabel.wantsLayer = true
         titleLabel.font = .systemFont(ofSize: 12, weight: .regular)
         titleLabel.textColor = .labelColor
@@ -1186,6 +1184,14 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         titleLabel.maximumNumberOfLines = 1
         titleLabel.cell?.truncatesLastVisibleLine = true
         cardView.addSubview(titleLabel)
+
+        badgeView.wantsLayer = true
+        badgeView.layer?.masksToBounds = true
+        badgeView.isHidden = true
+        badgeCountLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        badgeCountLabel.textColor = .white
+        badgeView.addSubview(badgeCountLabel)
+        cardView.addSubview(badgeView)
 
         titleFadeMask.startPoint = CGPoint(x: 0, y: 0.5)
         titleFadeMask.endPoint = CGPoint(x: 1, y: 0.5)
@@ -1267,7 +1273,7 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
                 y: ((cardRect.height - iconSize) / 2).rounded(),
                 width: iconSize, height: iconSize
             )
-            layoutBadge(in: cardRect)
+            layoutBadge(in: cardRect, trailingX: nil)
             titleLabel.isHidden = true
             titleLabel.layer?.mask = nil
             pinIconView.isHidden = true
@@ -1282,7 +1288,6 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         iconView.frame = CGRect(x: leftPad,
                                 y: ((cardRect.height - iconSize) / 2).rounded(),
                                 width: iconSize, height: iconSize)
-        layoutBadge(in: cardRect)
 
         let closeVisible = shouldShowClose
         let showPinBadge = isPinnedTab && isVertical
@@ -1297,6 +1302,8 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         pinIconView.frame = closePill.frame
         pinIconView.isHidden = !showPinBadge
 
+        let accessoryX = closeVisible || showPinBadge ? closeX : nil
+        let pillX = layoutBadge(in: cardRect, trailingX: accessoryX ?? cardRect.width - closeEdgeInset)
         let labelX = leftPad + iconSize + gap
         let labelWidth = max(12, cardRect.width - labelX - rightPad)
         let labelHeight: CGFloat = 15
@@ -1304,8 +1311,8 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
                                   y: ((cardRect.height - labelHeight) / 2).rounded() + 0.5,
                                   width: labelWidth, height: labelHeight)
 
-        if closeVisible || showPinBadge {
-            let fadeEnd = max(0, min(labelWidth, closeX - labelX - 2))
+        if let trailingX = pillX ?? accessoryX {
+            let fadeEnd = max(0, min(labelWidth, trailingX - labelX - 2))
             let fadeStart = max(0, fadeEnd - 14)
             let startFrac = labelWidth > 0 ? Double(fadeStart / labelWidth) : 0
             let endFrac = labelWidth > 0 ? Double(fadeEnd / labelWidth) : 0
@@ -1325,19 +1332,52 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         CATransaction.commit()
     }
 
-    private func layoutBadge(in cardRect: CGRect) {
-        guard hasBadge else {
-            badgeDot.isHidden = true
-            return
+    /// Places a count as a pill ending at `trailingX`, and anything else on the corner of the app icon.
+    /// Returns the pill's left edge when it takes space from the title.
+    @discardableResult
+    private func layoutBadge(in cardRect: CGRect, trailingX: CGFloat?) -> CGFloat? {
+        guard let badge else { return nil }
+        let count = BadgeLabel.pillText(badge)
+        badgeCountLabel.isHidden = count == nil
+        if let count {
+            badgeCountLabel.stringValue = count
+            badgeCountLabel.sizeToFit()
+            let text = badgeCountLabel.frame.size
+            let height: CGFloat = 15
+            let width = max(height, text.width.rounded(.up) + 4)
+            badgeCountLabel.setFrameOrigin(CGPoint(x: (width - text.width) / 2, y: (height - text.height) / 2))
+            badgeView.layer?.cornerRadius = height / 2
+            if let trailingX, trailingX - 2 - width > iconView.frame.maxX + 12 {
+                let x = (trailingX - 2 - width).rounded()
+                badgeView.frame = CGRect(x: x, y: ((cardRect.height - height) / 2).rounded(), width: width, height: height)
+                return x
+            }
+            // No room beside the title (pinned or very narrow tabs).
+            badgeView.frame = CGRect(x: min(cardRect.width - width - 2, iconView.frame.maxX - 6),
+                                     y: min(cardRect.height - height - 1, iconView.frame.maxY - 8),
+                                     width: width, height: height)
+            return nil
         }
-        badgeDot.isHidden = false
         // cardView is non-flipped (y = 0 at bottom, y = cardRect.height at top),
         // so iconView.frame.maxY is the top edge of the app icon.
         let size: CGFloat = 7
         let x = min(cardRect.width - size - 2, (iconView.frame.maxX - size * 0.55).rounded())
         let y = min(cardRect.height - size - 1, (iconView.frame.maxY - size * 0.65).rounded())
-        badgeDot.frame = CGRect(x: x, y: y, width: size, height: size)
-        badgeDot.layer?.cornerRadius = size / 2
+        badgeView.frame = CGRect(x: x, y: y, width: size, height: size)
+        badgeView.layer?.cornerRadius = size / 2
+        return nil
+    }
+
+    private func flashBadge() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.1
+        pulse.duration = 0.4
+        pulse.autoreverses = true
+        pulse.repeatCount = 6
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        badgeView.layer?.add(pulse, forKey: "flash")
     }
 
     override func updateTrackingAreas() {
@@ -1357,16 +1397,18 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         isPinnedTab = item.isPinned
         splitPane = item.splitPane
         isSplitActive = item.isSplitActive
-        hasBadge = item.hasBadge
-        badgeDot.isHidden = !hasBadge
+        // Tab views are rebuilt on every desktop switch, so a badge that is already there isn't news.
+        let isNewAlert = isConfigured && BadgeLabel.isNewAlert(from: badge, to: item.badge)
+        isConfigured = true
+        badge = item.badge
+        badgeView.isHidden = badge == nil
         iconView.image = item.appIcon
         titleLabel.stringValue = item.tabLabel
-        setAccessibilityLabel(item.title.isEmpty ? item.tabLabel : "\(item.tabLabel) — \(item.title)")
+        let name = item.title.isEmpty ? item.tabLabel : "\(item.tabLabel) — \(item.title)"
+        setAccessibilityLabel(badge.map { "\(name), badge \($0)" } ?? name)
         updateAppearance()
-        if !bounds.isEmpty {
-            layoutBadge(in: cardRectInSelf)
-        }
         needsLayout = true
+        if isNewAlert { flashBadge() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1473,9 +1515,9 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
                 closeIconView.contentTintColor = .secondaryLabelColor
             }
 
-            badgeDot.layer?.backgroundColor = NSColor.systemRed.cgColor
-            badgeDot.layer?.borderWidth = 1
-            badgeDot.layer?.borderColor = (isDark
+            badgeView.layer?.backgroundColor = NSColor.systemRed.cgColor
+            badgeView.layer?.borderWidth = 1
+            badgeView.layer?.borderColor = (isDark
                 ? NSColor(calibratedWhite: 0.14, alpha: 0.92)
                 : NSColor.white.withAlphaComponent(0.95)).cgColor
             CATransaction.commit()

@@ -7,8 +7,8 @@ import Foundation
 @MainActor
 final class DockBadgeMonitor {
     struct Snapshot: Equatable {
-        var byBundlePath: Set<String> = []
-        var byAppName: Set<String> = []
+        var byBundlePath: [String: String] = [:]
+        var byAppName: [String: String] = [:]
     }
 
     var onChange: (() -> Void)?
@@ -48,12 +48,13 @@ final class DockBadgeMonitor {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
-    func hasBadge(bundlePath: String?, appName: String) -> Bool {
-        if let bundlePath, snapshot.byBundlePath.contains(bundlePath.lowercased()) {
-            return true
+    /// The app's active Dock badge label, or nil when it has none.
+    func badge(bundlePath: String?, appName: String) -> String? {
+        if let bundlePath, let label = snapshot.byBundlePath[bundlePath.lowercased()] {
+            return label
         }
         let nameKey = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return !nameKey.isEmpty && snapshot.byAppName.contains(nameKey)
+        return snapshot.byAppName[nameKey]
     }
 
     func refresh() {
@@ -81,18 +82,18 @@ final class DockBadgeMonitor {
                 let subrole: String? = AX.value(item, kAXSubroleAttribute)
                 guard subrole == "AXApplicationDockItem" else { continue }
                 let rawStatus: String? = AX.value(item, "AXStatusLabel")
-                guard BadgeLabel.hasBadge(for: rawStatus) else { continue }
+                guard let label = BadgeLabel.active(rawStatus) else { continue }
 
                 if let url: URL = AX.value(item, kAXURLAttribute) {
                     let path = url.standardizedFileURL.path.lowercased()
                     if !path.isEmpty {
-                        result.byBundlePath.insert(path)
+                        result.byBundlePath[path] = label
                     }
                 }
                 if let title: String = AX.value(item, kAXTitleAttribute) {
                     let key = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                     if !key.isEmpty {
-                        result.byAppName.insert(key)
+                        result.byAppName[key] = label
                     }
                 }
             }

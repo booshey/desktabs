@@ -59,13 +59,27 @@ func runEnhancedUISuspensionChecks() {
 }
 
 func runBadgeLabelChecks() {
-    check(!BadgeLabel.hasBadge(for: nil), "nil status has no badge")
-    check(!BadgeLabel.hasBadge(for: "   "), "blank status has no badge")
-    check(!BadgeLabel.hasBadge(for: "0"), "zero count has no badge")
-    check(BadgeLabel.hasBadge(for: "3"), "positive integer has badge")
-    check(BadgeLabel.hasBadge(for: "142"), "large integer has badge")
-    check(BadgeLabel.hasBadge(for: "•"), "bullet has badge")
-    check(BadgeLabel.hasBadge(for: "!"), "non-numeric label has badge")
+    checkEqual(BadgeLabel.active(nil), nil, "nil status has no badge")
+    checkEqual(BadgeLabel.active("   "), nil, "blank status has no badge")
+    checkEqual(BadgeLabel.active("0"), nil, "zero count has no badge")
+    checkEqual(BadgeLabel.active(" 3 "), "3", "count is trimmed")
+    checkEqual(BadgeLabel.active("•"), "•", "non-numeric label has badge")
+
+    checkEqual(BadgeLabel.pillText("3"), "3", "count shows as is")
+    checkEqual(BadgeLabel.pillText("99"), "99", "99 isn't capped")
+    checkEqual(BadgeLabel.pillText("142"), "99+", "large count is capped")
+    checkEqual(BadgeLabel.pillText("1,234"), "99+", "grouped count is capped")
+    checkEqual(BadgeLabel.pillText("99+"), "99+", "capped label shows as is")
+    checkEqual(BadgeLabel.pillText("•"), nil, "bullet shows as a dot")
+
+    check(BadgeLabel.isNewAlert(from: nil, to: "1"), "first badge is new")
+    check(BadgeLabel.isNewAlert(from: "1", to: "2"), "higher count is new")
+    check(BadgeLabel.isNewAlert(from: "9", to: "10"), "counts compare as numbers")
+    check(!BadgeLabel.isNewAlert(from: "2", to: "1"), "lower count isn't new")
+    check(!BadgeLabel.isNewAlert(from: "2", to: "2"), "same count isn't new")
+    check(!BadgeLabel.isNewAlert(from: "2", to: nil), "cleared badge isn't new")
+    check(BadgeLabel.isNewAlert(from: nil, to: "•"), "first dot is new")
+    check(!BadgeLabel.isNewAlert(from: "•", to: "•"), "same dot isn't new")
 }
 
 func runScreenStateChecks() {

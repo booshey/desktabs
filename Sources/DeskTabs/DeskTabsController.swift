@@ -1410,7 +1410,7 @@ final class DeskTabsController {
                     appName: meta.appName,
                     tabLabel: meta.tabLabel,
                     appIcon: meta.appIcon,
-                    hasBadge: badgeMonitor.hasBadge(bundlePath: meta.bundlePath, appName: meta.appName),
+                    badge: badgeMonitor.badge(bundlePath: meta.bundlePath, appName: meta.appName),
                     isActive: group.activeID == item.id,
                     isPinned: group.isPinned(item.id),
                     splitPane: group.split?.pane(for: item.id),
