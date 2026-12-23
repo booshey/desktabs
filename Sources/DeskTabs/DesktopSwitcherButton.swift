@@ -59,9 +59,10 @@ final class DesktopSwitcherButton: PressableView {
         updateAppearance()
     }
 
-    /// The width that fits the whole name.
+    /// The width that fits the whole name. Uses the cell's size because a label's intrinsic width leaves out the cell's
+    /// side padding, which cuts the name off.
     var idealWidth: CGFloat {
-        nameLabel.intrinsicContentSize.width.rounded(.up) + Self.gap + Self.chevronWidth + 2 * Self.inset
+        (nameLabel.cell?.cellSize.width ?? 0).rounded(.up) + Self.gap + Self.chevronWidth + 2 * Self.inset
     }
 
     func configure(desktops: [TabBarDesktopState], suggestedName: String) {
