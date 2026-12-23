@@ -879,8 +879,8 @@ private final class DeskTabsBarPanel: NSPanel {
         let ids = state.items.map(\.id)
         let pinnedIDs = Set(state.items.filter(\.isPinned).map(\.id))
         currentPinnedIDs = pinnedIDs
-        let canSplit = ids.count >= 2 && !state.isFullScreen
-        let activeIsFullScreen = state.items.contains { $0.isActive && $0.isFullScreen }
+        let splittable = state.isFullScreen ? 0 : state.items.count { !$0.isFullScreen }
+        let canSplit = splittable >= 2 && !state.items.contains { $0.isActive && $0.isFullScreen }
         let trailingSize: CGFloat = isVertical
             ? TabBarLayout.verticalFooterHeight
             : TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth
@@ -935,9 +935,9 @@ private final class DeskTabsBarPanel: NSPanel {
             position: state.position
         ).offsetBy(dx: shift.dx, dy: shift.dy)
         splitButton.accentColor = accentColor
-        splitButton.isEnabled = canSplit && !activeIsFullScreen
+        splitButton.isEnabled = canSplit
         splitButton.isOn = state.split?.isActive == true || state.splitPicker != nil
-        splitButton.toolTip = state.isFullScreen || activeIsFullScreen ? "Exit full screen to use Split View"
+        splitButton.toolTip = !canSplit && ids.count >= 2 ? "Exit full screen to use Split View"
             : !canSplit ? "Open a second window to use Split View"
             : splitButton.isOn ? "Exit Split View" : "Split View Side by Side"
 
@@ -956,7 +956,7 @@ private final class DeskTabsBarPanel: NSPanel {
             let tab = tabs[item.id] ?? makeTab(for: item.id)
             tab.accentColor = accentColor
             tab.isBarKey = isKeyWindow
-            tab.canSplit = canSplit && !activeIsFullScreen && !item.isFullScreen
+            tab.canSplit = canSplit && !item.isFullScreen
             tab.canMove = !state.isFullScreen && !item.isFullScreen
             tab.isVertical = isVertical
             tab.moveDestinationsHere = state.moveDestinationsHere
@@ -1110,6 +1110,7 @@ private final class DeskTabsBarPanel: NSPanel {
         for item in d.restingFrames {
             tabs[item.id]?.frame = item.frame
         }
+        onDragEnded?(d.windowID, nil)
     }
 
     private func makeTab(for windowID: UInt32) -> DeskTabsTabView {

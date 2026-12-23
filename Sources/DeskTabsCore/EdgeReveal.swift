@@ -13,14 +13,16 @@ public enum EdgeReveal {
     /// The close, minimize and full-screen buttons, which macOS drops in below the menu bar.
     static let windowButtons = CGSize(width: 80, height: 52)
 
-    public static func barFrame(in display: CGRect, position: TabBarPosition, menuBarHeight: CGFloat) -> CGRect {
+    /// `buttonsOnRight` is for windows laid out right to left, whose buttons are in the other corner.
+    public static func barFrame(in display: CGRect, position: TabBarPosition, menuBarHeight: CGFloat,
+                                buttonsOnRight: Bool) -> CGRect {
         let area = display.insetBy(dx: margin, dy: margin)
         let belowMenuBar = display.minY + menuBarHeight + margin
         let height = TabBarLayout.defaultBarHeight, width = TabBarLayout.defaultSidebarWidth
         switch position {
         case .top:
-            let x = display.minX + windowButtons.width + margin
-            return CGRect(x: x, y: belowMenuBar, width: area.maxX - x, height: height)
+            let x = buttonsOnRight ? area.minX : area.minX + windowButtons.width
+            return CGRect(x: x, y: belowMenuBar, width: area.width - windowButtons.width, height: height)
         case .bottom:
             return CGRect(x: area.minX, y: area.maxY - height, width: area.width, height: height)
         case .left, .right:

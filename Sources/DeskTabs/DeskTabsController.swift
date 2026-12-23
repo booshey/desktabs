@@ -41,6 +41,8 @@ final class DeskTabsController {
     private struct FullScreen {
         /// The Space macOS made for it; nil until the opening animation is over.
         var space: UInt64?
+        /// Its close, minimize and full-screen buttons are in the top right corner, as in right-to-left languages.
+        var buttonsOnRight = false
         /// When it was first seen on its way in or out; nil while it is in that Space.
         var changingSince: TimeInterval?
     }
@@ -300,6 +302,11 @@ final class DeskTabsController {
         guard canSplit(command, onDisplay: displayID) else {
             // Over a full-screen window the best that can be done with a picked tab is going to it.
             if case .pair(let windowID, _) = command { return select(windowID: windowID, onDisplay: displayID) }
+            if case .drag = command {
+                // Full screen came up mid-drag, so the divider's own ending won't get through.
+                pendingSplitResize?.cancel(); pendingSplitResize = nil
+                isResizingSplit = false
+            }
             return false
         }
         return switch command {
@@ -336,7 +343,7 @@ final class DeskTabsController {
     private func beginSplitPicker(windowID: UInt32, onDisplay displayID: UInt32) -> Bool {
         guard isOn, let m = members[windowID], m.group.display == displayID,
               showingDisplay(of: m.group) != nil, var group = groups[m.group],
-              group.items.count >= 2 else { return false }
+              desktopWindows(of: m.group).count >= 2 else { return false }
         fight.userTouched(id: windowID)
         _ = group.unsplit()
         group.select(id: windowID)
@@ -655,7 +662,7 @@ final class DeskTabsController {
         // unless the user asked for a new one.
         if pairsExistingWindow, let leftID = splitLeftID, let key = targetKey, let group = groups[key] {
             if let existingID = group.items.first(where: { item in
-                guard item.id != leftID, let m = members[item.id] else { return false }
+                guard item.id != leftID, let m = members[item.id], m.fullScreen == nil else { return false }
                 let app = NSRunningApplication(processIdentifier: Self.pid(of: m.window))
                 let idMatch = bundleID != nil && app?.bundleIdentifier?.lowercased() == bundleID
                 let urlMatch = app?.bundleURL?.standardizedFileURL == standardizedURL
@@ -997,12 +1004,17 @@ final class DeskTabsController {
         return true
     }
 
-    /// Moves the showing desktop's tabs to another desktop, keeping their order, pins and split.
+    /// Moves the showing desktop's tabs to another desktop, keeping their order, pins and split. Full-screen ones stay.
     private func moveAllTabs(from place: DesktopPlace, to destination: GroupKey) -> Bool {
         let source = activeKey(at: place)
         guard source != destination, let display = showingDisplay(of: source), canReceive(at: destination.place, from: place),
               desktops.list(at: destination.place).contains(id: destination.desktop),
-              let strip = groups.removeValue(forKey: source) else { return false }
+              var strip = groups[source], !desktopWindows(of: source).isEmpty else { return false }
+        var staying = strip
+        for item in strip.items {
+            if members[item.id]?.fullScreen != nil { strip.remove(id: item.id) } else { staying.remove(id: item.id) }
+        }
+        groups[source] = staying.items.isEmpty ? nil : staying
         pendingSplitLeft[source] = nil
         groups[destination, default: TabStrip()].absorb(strip)
         if let active = strip.activeID { groups[destination]?.select(id: active) }
@@ -1024,12 +1036,13 @@ final class DeskTabsController {
         if let destinationDisplay = showingDisplay(of: destination) {
             apply(forcePlacement: false)
             // Bring this display's next tab forward without giving it focus.
+            preferDesktopWindow(in: source)
             presentActiveSelection(in: source, on: display, previousSplit: nil, focusActive: false)
             focusActiveTab(of: destination, on: destinationDisplay)
         } else if refocus {
             showActiveDesktop(at: source.place, on: display)
             // An emptied display with one desktop has no tab bar to take focus, which would stay on a parked window.
-            if groups[source] == nil, desktops.list(at: source.place).items.count == 1,
+            if desktopWindows(of: source).isEmpty, desktops.list(at: source.place).items.count == 1,
                let other = ScreenModel.current().first(where: { $0.id == destination.display }) {
                 focusActiveTab(of: activeKey(at: destination.place), on: other)
             }
@@ -1067,13 +1080,26 @@ final class DeskTabsController {
         pendingSplitLeft[outgoing] = nil
         desktops.update(at: place) { $0.select(id: id) }
         if let windowID { groups[activeKey(at: place)]?.select(id: windowID) }
-        showActiveDesktop(at: place, on: display)
+        showActiveDesktop(at: place, on: display, selecting: windowID)
         feedback.tick()
         return true
     }
 
+    /// A group's tabs whose windows are on its desktop rather than in full screen.
+    private func desktopWindows(of key: GroupKey) -> [UInt32] {
+        groups[key]?.items.map(\.id).filter { members[$0]?.fullScreen == nil } ?? []
+    }
+
+    /// Showing a desktop shouldn't jump to a full-screen window, so another tab becomes active when there is one.
+    private func preferDesktopWindow(in key: GroupKey) {
+        guard let active = groups[key]?.activeID, members[active]?.fullScreen != nil,
+              let other = desktopWindows(of: key).first else { return }
+        groups[key]?.select(id: other)
+    }
+
     /// Brings the place's active desktop into its frames and focus, then parks everything else there.
-    private func showActiveDesktop(at place: DesktopPlace, on display: Display) {
+    /// Only a full-screen window picked with `selecting` gets focus.
+    private func showActiveDesktop(at place: DesktopPlace, on display: Display, selecting windowID: UInt32? = nil) {
         splitPresentWork?.cancel(); splitPresentWork = nil
         followFocusWork?.cancel(); followFocusWork = nil
         suppressingFocusPartner = false
@@ -1088,8 +1114,14 @@ final class DeskTabsController {
             members[id]?.parkedAt = nil
             arriving[id] = settled
         }
+        if windowID == nil { preferDesktopWindow(in: key) }
         placeShowing(force: false)
-        focusActiveTab(of: key, on: display)
+        if windowID == nil, desktopWindows(of: key).isEmpty {
+            updateKeyTarget(nil)
+            onEmptyDesktop?(display.id)
+        } else {
+            focusActiveTab(of: key, on: display)
+        }
         parkHidden(force: false)
         emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
     }
@@ -1504,6 +1536,10 @@ final class DeskTabsController {
                 fight.userTouched(id: id)
             }
             if showing[m.group.space] != nil, listed[id] == nil, !isWaiting(m) { leave(id); continue }
+            // Behind a full-screen window macOS lists none of the desktop's windows, so ask about each one that is
+            // on no desktop: its tab is in the bar there too.
+            if showing[m.group.space] == nil, homeSpace(on: m.group.display) == m.group.space,
+               Spaces.space(of: m.window) == nil, !Self.isInUse(m.window) { leave(id); continue }
             if isParked(m.group) {
                 if case .resync = WindowRehome.decide(frame: .null, space: nil, groupSpace: m.group.space,
                                                       groupDisplay: m.group.display, arriving: false,
@@ -1648,13 +1684,23 @@ final class DeskTabsController {
     }
 
     private func enterFullScreen(_ id: UInt32, _ state: FullScreen) {
-        guard let key = members[id]?.group else { return }
+        guard let m = members[id] else { return }
+        let key = m.group
+        var state = state
+        state.buttonsOnRight = m.fullScreen?.space != nil ? m.fullScreen?.buttonsOnRight == true : Self.hasButtonsOnRight(m.window)
         members[id]?.fullScreen = state
         members[id]?.lastSet = nil
         members[id]?.fittedIn = nil
         members[id]?.parkedAt = nil
         if pendingSplitLeft[key] == id { pendingSplitLeft[key] = nil }
         if groups[key]?.split?.contains(id) == true { _ = groups[key]?.unsplit() }
+        if desktopWindows(of: key).count < 2 { pendingSplitLeft[key] = nil }
+    }
+
+    private static func hasButtonsOnRight(_ window: AXUIElement) -> Bool {
+        guard let button = AX.element(window, kAXCloseButtonAttribute).flatMap(AX.frame(of:)),
+              let frame = AX.frame(of: window) else { return false }
+        return button.midX > frame.midX
     }
 
     /// Still in the corner DeskTabs parked it in. With displays on both sides that corner lies on a neighbor, and macOS
@@ -1799,7 +1845,8 @@ final class DeskTabsController {
     }
 
     private func presentActiveSelection(in key: GroupKey, on display: Display, previousSplit: SplitPair?, focusActive: Bool) {
-        guard let group = groups[key], let activeID = group.activeID, let activeMember = members[activeID] else { return }
+        guard let group = groups[key], let activeID = group.activeID, let activeMember = members[activeID],
+              focusActive || activeMember.fullScreen == nil else { return }
         ensureFrame(for: activeID, in: display, hasWindows: !group.items.isEmpty)
         if let split = group.activeSplit, let partnerID = split.partner(of: activeID), let partner = members[partnerID] {
             ensureFrame(for: partnerID, in: display, hasWindows: !group.items.isEmpty)
@@ -1926,15 +1973,17 @@ final class DeskTabsController {
             let list = desktops.list(at: key.place)
             // An empty desktop keeps its bar when there are others, or there'd be no way back.
             let group = groups[key] ?? TabStrip()
-            let isFullScreen = fullScreenMember(on: display.id) != nil
+            let fullScreen = fullScreenMember(on: display.id).flatMap { members[$0]?.fullScreen }
+            let isFullScreen = fullScreen != nil
             // On the desktop itself, tabs whose windows are all in full screen would frame nothing.
-            let hasWindows = group.items.contains { isFullScreen || members[$0.id]?.fullScreen == nil }
+            let hasWindows = isFullScreen || !desktopWindows(of: key).isEmpty
             guard hasWindows || list.items.count > 1 else { continue }
             let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
             guard let parentFrame = barSplit.parentFrame, var barFrame = barSplit.barFrame else { continue }
-            if isFullScreen {
+            if let fullScreen {
                 barFrame = EdgeReveal.barFrame(in: display.frame, position: position,
-                                               menuBarHeight: ScreenModel.menuBarHeight(of: display.id))
+                                               menuBarHeight: ScreenModel.menuBarHeight(of: display.id),
+                                               buttonsOnRight: fullScreen.buttonsOnRight)
             }
             let activeSplit = group.activeSplit
             let splitState: TabBarSplitState? = group.split.map { s in
@@ -1951,9 +2000,8 @@ final class DeskTabsController {
             let pickerState: TabBarSplitPickerState?
             if let leftID = pendingSplitLeft[key],
                items.contains(where: { $0.id == leftID }),
-               items.count >= 2 {
+               case let candidates = items.filter({ $0.id != leftID && !$0.isFullScreen }), !candidates.isEmpty {
                 let geom = TabBarLayout.splitPanes(in: barSplit.contentFrame, ratio: SplitPair.defaultRatio)
-                let candidates = items.filter { $0.id != leftID }
                 pickerState = TabBarSplitPickerState(
                     leftID: leftID,
                     pickerFrame: geom.rightFrame,

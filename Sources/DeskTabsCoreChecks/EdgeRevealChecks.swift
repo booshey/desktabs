@@ -3,7 +3,9 @@ import DeskTabsCore
 
 func runEdgeRevealChecks() {
     let screen = CGRect(x: 1440, y: -100, width: 1920, height: 1080)
-    func bar(_ p: TabBarPosition) -> CGRect { EdgeReveal.barFrame(in: screen, position: p, menuBarHeight: 24) }
+    func bar(_ p: TabBarPosition, buttonsOnRight: Bool = false) -> CGRect {
+        EdgeReveal.barFrame(in: screen, position: p, menuBarHeight: 24, buttonsOnRight: buttonsOnRight)
+    }
     func opens(_ x: CGFloat, _ y: CGFloat, _ p: TabBarPosition) -> Bool {
         EdgeReveal.opens(pointer: CGPoint(x: x, y: y), display: screen, position: p)
     }
@@ -21,6 +23,11 @@ func runEdgeRevealChecks() {
     let buttons = CGRect(x: screen.minX, y: screen.minY + 24, width: 80, height: 52)
     check(!bar(.top).intersects(buttons), "top bar leaves the window buttons free")
     check(!bar(.left).intersects(buttons), "left bar leaves the window buttons free")
+    let mirrored = buttons.offsetBy(dx: screen.width - buttons.width, dy: 0)
+    for p in TabBarPosition.allCases {
+        check(!bar(p, buttonsOnRight: true).intersects(mirrored), "\(p) bar leaves buttons on the right free")
+        check(screen.contains(bar(p, buttonsOnRight: true)), "\(p) bar fits with buttons on the right")
+    }
 
     check(opens(2000, -100, .top) && !opens(2000, -90, .top), "top bar opens only at the top edge")
     check(opens(2000, 979, .bottom) && !opens(2000, 970, .bottom), "bottom bar opens only at the bottom edge")
