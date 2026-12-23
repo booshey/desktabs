@@ -449,6 +449,9 @@ public enum TabBarLayout {
     public static let minSplitPaneWidth: CGFloat = 240
     public static let splitButtonWidth: CGFloat = 34
     public static let newTabButtonWidth: CGFloat = 38
+    public static let minSwitcherWidth: CGFloat = 72
+    public static let maxSwitcherWidth: CGFloat = 160
+    public static let switcherHeight: CGFloat = 28
 
     /// Splits `visibleFrame` into a padded Liquid Glass parent frame, a seamless floating tab strip inside it,
     /// and the inner `contentFrame` where wrapped windows sit with minimal glass padding on all sides.
@@ -559,6 +562,20 @@ public enum TabBarLayout {
         }
         return TabBarComputedLayout(panelFrame: barFrame, contentWidth: contentWidth,
                                     contentHeight: barFrame.height, scrolls: scrolls, tabFrames: frames)
+    }
+
+    /// Places the desktop switcher at the start of a horizontal bar, or across the top of a vertical sidebar.
+    public static func switcherFrame(in barSize: CGSize, position: TabBarPosition, idealWidth: CGFloat) -> CGRect {
+        if position.isVertical {
+            return CGRect(x: horizontalInset, y: topInset, width: max(0, barSize.width - 2 * horizontalInset), height: switcherHeight)
+        }
+        return CGRect(x: horizontalInset, y: ((barSize.height - switcherHeight) / 2).rounded(),
+                      width: min(max(idealWidth, minSwitcherWidth), maxSwitcherWidth), height: switcherHeight)
+    }
+
+    /// How much of the bar's main axis the switcher takes before the tabs.
+    public static func leadingAccessoryLength(switcherFrame: CGRect, position: TabBarPosition) -> CGFloat {
+        position.isVertical ? switcherFrame.maxY : switcherFrame.maxX
     }
 
     /// Places the new-tab `+` button immediately after the last tab, or pinned to the trailing edge of the tab

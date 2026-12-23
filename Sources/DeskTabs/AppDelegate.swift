@@ -115,6 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tabBar?.openQuickSwitcher(onDisplay: displayID)
         }
 
+        ctrl.onEmptyDesktop = { [weak tabBar] displayID in
+            tabBar?.focusBar(onDisplay: displayID)
+        }
+
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
             _ = ctrl?.select(windowID: windowID, onDisplay: displayID)
         }
@@ -135,6 +139,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         tabBar.onTogglePin = { [weak ctrl] windowID, displayID in
             _ = ctrl?.togglePin(windowID: windowID, onDisplay: displayID)
+        }
+        tabBar.onDesktopCommand = { [weak ctrl] command, displayID in
+            ctrl?.performDesktop(command, onDisplay: displayID)
         }
         tabBar.titleLookup = { [weak ctrl] windowID in
             ctrl?.windowTitle(for: windowID)

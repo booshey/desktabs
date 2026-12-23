@@ -44,6 +44,8 @@ struct TabBarDisplayState {
     let split: TabBarSplitState?
     let splitPicker: TabBarSplitPickerState?
     let backdropAnchorWindowID: UInt32?
+    let desktops: [TabBarDesktopState]
+    let suggestedDesktopName: String
 }
 
 /// Manages one Liquid Glass parent backdrop + floating pill tab bar + optional split divider/picker per display,
@@ -57,6 +59,7 @@ final class TabBarController {
     var onSplitCommand: ((SplitCommand, UInt32) -> Void)?
     var onOpenApp: ((URL, AppLaunchMode, UInt32) -> Void)?
     var onTogglePin: ((UInt32, UInt32) -> Void)?
+    var onDesktopCommand: ((DesktopCommand, UInt32) -> Void)?
     var titleLookup: ((UInt32) -> String?)?
 
     var accentColor: NSColor = .systemBlue {
@@ -147,6 +150,8 @@ final class TabBarController {
             let anchorID = state.backdropAnchorWindowID ?? state.items.first(where: \.isActive)?.id
             let backdrop = backdrops[displayID] ?? makeBackdrop(for: displayID)
             backdrop.apply(parentFrameAX: state.parentFrame, activeWindowID: anchorID, primaryHeight: primaryHeight)
+            backdrop.showEmptyMessage(for: state.items.isEmpty ? state.desktops.first(where: \.isActive)?.name : nil,
+                                      contentFrameAX: state.contentFrame, primaryHeight: primaryHeight)
 
             let panel = panels[displayID] ?? makePanel(for: displayID)
             panel.accentColor = accentColor
@@ -278,6 +283,12 @@ final class TabBarController {
             self.dismissPreview(animated: false)
             self.onTogglePin?(windowID, displayID)
         }
+        panel.onDesktopCommand = { [weak self] command in
+            guard let self else { return }
+            self.dismissAppPicker()
+            self.dismissPreview(animated: false)
+            self.onDesktopCommand?(command, displayID)
+        }
         panel.onContextMenuWillOpen = { [weak self] in
             guard let self else { return }
             self.isContextMenuOpen = true
@@ -318,6 +329,11 @@ final class TabBarController {
         }
         dividers[displayID] = divider
         return divider
+    }
+
+    /// Gives the tab bar keyboard focus.
+    func focusBar(onDisplay displayID: UInt32) {
+        panels[displayID]?.activateBar()
     }
 
     // MARK: - New-tab app picker & quick switcher orchestration
@@ -473,6 +489,9 @@ private final class DeskTabsBackdropPanel: NSPanel {
     private let surfaceView: NSView
     private var activeWindowID: UInt32?
     private var reorderWork: DispatchWorkItem?
+    private let emptyTitle = NSTextField(labelWithString: "")
+    private let emptyHint = NSTextField(labelWithString: "Press + to open an app")
+    private let emptyStack = NSStackView()
 
     init() {
         if #available(macOS 26.0, *) {
@@ -513,6 +532,30 @@ private final class DeskTabsBackdropPanel: NSPanel {
         root.wantsLayer = true
         root.addSubview(surfaceView)
         contentView = root
+
+        emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+        emptyTitle.textColor = .labelColor
+        emptyHint.font = .systemFont(ofSize: 13)
+        emptyHint.textColor = .secondaryLabelColor
+        emptyStack.orientation = .vertical
+        emptyStack.alignment = .centerX
+        emptyStack.spacing = 4
+        emptyStack.addArrangedSubview(emptyTitle)
+        emptyStack.addArrangedSubview(emptyHint)
+        emptyStack.isHidden = true
+        root.addSubview(emptyStack)
+    }
+
+    /// Says so in the middle of the window area when the desktop has no windows; nil hides the message.
+    func showEmptyMessage(for desktopName: String?, contentFrameAX: CGRect, primaryHeight: CGFloat) {
+        emptyStack.isHidden = desktopName == nil
+        guard let desktopName else { return }
+        emptyTitle.stringValue = "No windows on \(desktopName)"
+        let content = cocoaRect(fromAX: contentFrameAX, primaryHeight: primaryHeight)
+            .offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let size = emptyStack.fittingSize
+        emptyStack.frame = CGRect(x: (content.midX - size.width / 2).rounded(), y: (content.midY - size.height / 2).rounded(),
+                                  width: size.width, height: size.height)
     }
 
     override var canBecomeKey: Bool { false }
@@ -567,6 +610,7 @@ private final class DeskTabsBarPanel: NSPanel {
     var onToggleAppPicker: ((CGRect) -> Void)?
     var onDoubleClickEmpty: (() -> Void)?
     var onTogglePin: ((UInt32) -> Void)?
+    var onDesktopCommand: ((DesktopCommand) -> Void)?
     var onContextMenuWillOpen: (() -> Void)?
     var onContextMenuDidClose: (() -> Void)?
 
@@ -597,6 +641,7 @@ private final class DeskTabsBarPanel: NSPanel {
     private let documentView = DeskTabsFlippedDocumentView()
     private let splitGroupBackdrop = NSView()
     private let splitGroupDivider = NSView()
+    private let desktopButton = DesktopSwitcherButton()
     private let newTabButton = DeskTabsBarButton(symbolName: "plus", label: "Open App in New Tab")
     private let splitButton = DeskTabsBarButton(symbolName: "rectangle.split.2x1", label: "Split View")
     private var tabs: [UInt32: DeskTabsTabView] = [:]
@@ -664,10 +709,15 @@ private final class DeskTabsBarPanel: NSPanel {
 
         splitButton.onClick = { [weak self] in self?.onSplitCommand?(.toggle) }
 
+        desktopButton.onCommand = { [weak self] command in self?.onDesktopCommand?(command) }
+        desktopButton.onMenuWillOpen = { [weak self] in self?.onContextMenuWillOpen?() }
+        desktopButton.onMenuDidClose = { [weak self] in self?.onContextMenuDidClose?() }
+
         let root = DeskTabsBarRootView()
         root.onMouseExited = { [weak self] in self?.onBarMouseExited?() }
         root.onBackgroundMouseDown = { [weak self] in self?.activateBar() }
         root.onDoubleClick = { [weak self] in self?.onDoubleClickEmpty?() }
+        root.addSubview(desktopButton)
         root.addSubview(scrollContainer)
         root.addSubview(newTabButton)
         root.addSubview(splitButton)
@@ -729,8 +779,12 @@ private final class DeskTabsBarPanel: NSPanel {
         let trailingSize: CGFloat = isVertical
             ? TabBarLayout.verticalFooterHeight
             : TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth
+        desktopButton.configure(desktops: state.desktops, suggestedName: state.suggestedDesktopName)
+        desktopButton.frame = TabBarLayout.switcherFrame(in: state.barFrame.size, position: state.position,
+                                                         idealWidth: desktopButton.idealWidth)
+        let leadingSize = TabBarLayout.leadingAccessoryLength(switcherFrame: desktopButton.frame, position: state.position)
         let computed = TabBarLayout.compute(ids: ids, in: state.barFrame, position: state.position,
-                                            trailingAccessoryLength: trailingSize,
+                                            trailingAccessoryLength: trailingSize + leadingSize,
                                             pinnedIDs: pinnedIDs)
         currentFrames = computed.tabFrames
         let targetCocoa = cocoaRect(fromAX: computed.panelFrame, primaryHeight: primaryHeight)
@@ -741,33 +795,37 @@ private final class DeskTabsBarPanel: NSPanel {
         let bounds = CGRect(origin: .zero, size: targetCocoa.size)
         contentView?.frame = bounds
         if isVertical {
-            let scrollHeight = max(0, bounds.height - trailingSize)
-            scrollContainer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: scrollHeight)
+            let scrollHeight = max(0, bounds.height - trailingSize - leadingSize)
+            scrollContainer.frame = CGRect(x: 0, y: leadingSize, width: bounds.width, height: scrollHeight)
             scrollView.frame = scrollContainer.bounds
             documentView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(computed.contentHeight, scrollHeight))
         } else {
-            let scrollWidth = max(0, bounds.width - trailingSize)
-            scrollContainer.frame = CGRect(x: 0, y: 0, width: scrollWidth, height: bounds.height)
+            let scrollWidth = max(0, bounds.width - trailingSize - leadingSize)
+            scrollContainer.frame = CGRect(x: leadingSize, y: 0, width: scrollWidth, height: bounds.height)
             scrollView.frame = scrollContainer.bounds
             documentView.frame = CGRect(x: 0, y: 0, width: max(computed.contentWidth, scrollWidth), height: bounds.height)
         }
 
+        // Tab frames start after the switcher, so the trailing buttons are laid out in what's left and shifted back.
+        let tabArea = CGSize(width: bounds.width - (isVertical ? 0 : leadingSize),
+                             height: bounds.height - (isVertical ? leadingSize : 0))
+        let shift = CGVector(dx: isVertical ? 0 : leadingSize, dy: isVertical ? leadingSize : 0)
         newTabButton.frame = TabBarLayout.newTabButtonFrame(
-            in: bounds.size,
+            in: tabArea,
             tabFrames: computed.tabFrames,
             scrolls: computed.scrolls,
             position: state.position,
             trailingReservedWidth: TabBarLayout.splitButtonWidth
-        )
+        ).offsetBy(dx: shift.dx, dy: shift.dy)
         newTabButton.accentColor = accentColor
         newTabButton.isOn = isAppPickerOpen
 
         splitButton.frame = TabBarLayout.splitButtonFrame(
-            in: bounds.size,
+            in: tabArea,
             tabFrames: computed.tabFrames,
             scrolls: computed.scrolls,
             position: state.position
-        )
+        ).offsetBy(dx: shift.dx, dy: shift.dy)
         splitButton.accentColor = accentColor
         splitButton.isEnabled = canSplit
         splitButton.isOn = state.split?.isActive == true || state.splitPicker != nil
@@ -1660,33 +1718,7 @@ private final class DeskTabsBarButton: PressableView {
     }
 
     override func updateAppearance() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isOn {
-                layer?.backgroundColor = accentColor.withAlphaComponent(isPressed ? 0.34 : isHovered ? 0.28 : 0.22).cgColor
-                layer?.borderWidth = 0.75
-                layer?.borderColor = accentColor.withAlphaComponent(0.6).cgColor
-                iconView.contentTintColor = accentColor
-            } else if isHovered, isEnabled {
-                layer?.backgroundColor = (isDark
-                    ? NSColor.white.withAlphaComponent(isPressed ? 0.18 : 0.12)
-                    : NSColor.black.withAlphaComponent(isPressed ? 0.12 : 0.07)).cgColor
-                layer?.borderWidth = 0.5
-                layer?.borderColor = (isDark
-                    ? NSColor.white.withAlphaComponent(0.14)
-                    : NSColor.black.withAlphaComponent(0.08)).cgColor
-                iconView.contentTintColor = .labelColor
-            } else {
-                layer?.backgroundColor = (isDark
-                    ? NSColor.white.withAlphaComponent(0.055)
-                    : NSColor.white.withAlphaComponent(0.32)).cgColor
-                layer?.borderWidth = 0.5
-                layer?.borderColor = (isDark
-                    ? NSColor.white.withAlphaComponent(0.14)
-                    : NSColor.black.withAlphaComponent(0.09)).cgColor
-                iconView.contentTintColor = isEnabled ? .secondaryLabelColor : .disabledControlTextColor
-            }
-        }
+        iconView.contentTintColor = applyBarButtonStyle(isOn: isOn)
     }
 }
 

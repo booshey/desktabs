@@ -840,7 +840,13 @@ final class DeskTabsController {
             var created: Int?
             desktops.update(at: place) { created = $0.add(name: name) }
             return created.map { switchDesktop(to: $0, at: place) } ?? false
-        case .rename, .delete, .moveTab, .moveTabToNew:
+        case .rename(let id, let name):
+            var renamed = false
+            desktops.update(at: place) { renamed = $0.rename(id: id, to: name) }
+            guard renamed else { return false }
+            emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
+            return true
+        case .delete, .moveTab, .moveTabToNew:
             return false
         }
     }
@@ -1557,7 +1563,10 @@ final class DeskTabsController {
         var result: [UInt32: TabBarDisplayState] = [:]
         for display in displays {
             guard let key = currentKey(on: display.id) else { continue }
-            guard let group = groups[key], !group.items.isEmpty else { continue }
+            let list = desktops.list(at: key.place)
+            // An empty desktop keeps its bar when there are others, or there'd be no way back.
+            let group = groups[key] ?? TabStrip()
+            guard !group.items.isEmpty || list.items.count > 1 else { continue }
             let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
             guard let parentFrame = barSplit.parentFrame, let barFrame = barSplit.barFrame else { continue }
             let activeSplit = group.activeSplit
@@ -1569,23 +1578,8 @@ final class DeskTabsController {
                     isActive: activeSplit != nil
                 )
             }
-            let items: [TabBarItemState] = group.items.compactMap { item in
-                guard let m = members[item.id] else { return nil }
-                let meta = metadata(for: item.id, window: m.window, refresh: refreshMetadata)
-                return TabBarItemState(
-                    id: item.id,
-                    title: meta.title,
-                    appName: meta.appName,
-                    tabLabel: meta.tabLabel,
-                    appIcon: meta.appIcon,
-                    hasBadge: badgeMonitor.hasBadge(bundlePath: meta.bundlePath, appName: meta.appName),
-                    isActive: group.activeID == item.id,
-                    isPinned: group.isPinned(item.id),
-                    splitPane: group.split?.pane(for: item.id),
-                    isSplitActive: activeSplit?.contains(item.id) == true
-                )
-            }
-            guard !items.isEmpty else { continue }
+            let items = barItems(of: group, refreshMetadata: refreshMetadata)
+            guard !items.isEmpty || list.items.count > 1 else { continue }
 
             let pickerState: TabBarSplitPickerState?
             if let leftID = pendingSplitLeft[key],
@@ -1620,10 +1614,39 @@ final class DeskTabsController {
                 items: items,
                 split: splitState,
                 splitPicker: pickerState,
-                backdropAnchorWindowID: backdropAnchorWindowID
+                backdropAnchorWindowID: backdropAnchorWindowID,
+                desktops: list.items.map { desktop in
+                    let isActive = desktop.id == key.desktop
+                    let strip = groups[GroupKey(place: key.place, desktop: desktop.id)]
+                    return TabBarDesktopState(
+                        id: desktop.id, name: desktop.name, isActive: isActive,
+                        items: isActive ? items : strip.map { barItems(of: $0, refreshMetadata: false) } ?? []
+                    )
+                },
+                suggestedDesktopName: list.suggestedName
             )
         }
         onBarUpdate(result)
+    }
+
+    private func barItems(of group: TabStrip, refreshMetadata: Bool) -> [TabBarItemState] {
+        let activeSplit = group.activeSplit
+        return group.items.compactMap { item in
+            guard let m = members[item.id] else { return nil }
+            let meta = metadata(for: item.id, window: m.window, refresh: refreshMetadata)
+            return TabBarItemState(
+                id: item.id,
+                title: meta.title,
+                appName: meta.appName,
+                tabLabel: meta.tabLabel,
+                appIcon: meta.appIcon,
+                hasBadge: badgeMonitor.hasBadge(bundlePath: meta.bundlePath, appName: meta.appName),
+                isActive: group.activeID == item.id,
+                isPinned: group.isPinned(item.id),
+                splitPane: group.split?.pane(for: item.id),
+                isSplitActive: activeSplit?.contains(item.id) == true
+            )
+        }
     }
 
     private func metadata(for id: UInt32, window: AXUIElement, refresh: Bool) -> WindowMeta {

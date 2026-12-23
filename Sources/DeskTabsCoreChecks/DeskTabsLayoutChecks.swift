@@ -477,3 +477,15 @@ func runCommandShortcutChecks() {
     checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: ctrlOpt), .desktop(.next), "next desktop works when the bar has focus")
     checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: 0), .select(.right), "plain down still moves along the tabs")
 }
+
+func runDesktopSwitcherLayoutChecks() {
+    let bar = CGSize(width: 1000, height: 42), side = CGSize(width: 200, height: 800)
+    let s = TabBarLayout.switcherFrame(in: bar, position: .top, idealWidth: 90)
+    checkEqual(s, CGRect(x: 8, y: 7, width: 90, height: 28), "sits at the start of a horizontal bar")
+    checkEqual(TabBarLayout.leadingAccessoryLength(switcherFrame: s, position: .top), 98, "tabs start after it")
+    checkEqual(TabBarLayout.switcherFrame(in: bar, position: .top, idealWidth: 400).width, 160, "long names truncate")
+    checkEqual(TabBarLayout.switcherFrame(in: bar, position: .top, idealWidth: 20).width, 72, "short names keep a clickable width")
+    let v = TabBarLayout.switcherFrame(in: side, position: .left, idealWidth: 90)
+    checkEqual(v, CGRect(x: 8, y: 6, width: 184, height: 28), "fills the top of a sidebar")
+    checkEqual(TabBarLayout.leadingAccessoryLength(switcherFrame: v, position: .left), 34, "sidebar tabs start below it")
+}
