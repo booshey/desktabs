@@ -445,6 +445,7 @@ public enum TabBarLayout {
     public static let pinnedTabWidth: CGFloat = 44
     public static let frameTolerance: CGFloat = 2
     public static let splitGap: CGFloat = 4
+    public static let parkedTitleBarAllowance: CGFloat = 96
     public static let minSplitPaneWidth: CGFloat = 240
     public static let splitButtonWidth: CGFloat = 34
     public static let newTabButtonWidth: CGFloat = 38
@@ -837,6 +838,11 @@ public enum TabBarLayout {
         return covered(left) < covered(right) ? left : right
     }
 
+    /// Whether a window is where `parkedOrigin` put it. macOS keeps its title bar on screen, so it can sit higher.
+    public static func isParked(_ frame: CGRect, at origin: CGPoint) -> Bool {
+        abs(frame.minX - origin.x) <= frameTolerance && abs(frame.minY - origin.y) <= parkedTitleBarAllowance
+    }
+
     /// Moves (and if needed shrinks) `frame` to lie inside `visible`.
     public static func fitOnScreen(_ frame: CGRect, in visible: CGRect) -> CGRect {
         let width = min(frame.width, visible.width)
@@ -855,6 +861,7 @@ public enum TabAction: Equatable, Sendable {
     case split(SplitCommand)
     case openAppPicker
     case openQuickSwitcher
+    case desktop(DesktopStep)
 }
 
 /// Keyboard shortcuts when DeskTabs is active:
@@ -880,13 +887,6 @@ public enum TabHotkeys {
 
     public static let commandModifiers: UInt64 = Hotkeys.control | Hotkeys.option
 
-    /// ⌃⌥↑ / ⌃⌥↓ are common window-tiling shortcuts, so they are swallowed in wrapped windows when `super` is ⌃⌥.
-    /// Other supers are left alone because they select or navigate text.
-    public static func isSuppressed(keyCode: Int64, flags: UInt64, superKey: UInt64) -> Bool {
-        guard superKey == commandModifiers, keyCode == Hotkeys.up || keyCode == Hotkeys.down else { return false }
-        return flags & Hotkeys.relevant == superKey
-    }
-
     private static func command(keyCode: Int64, flags: UInt64) -> TabAction? {
         switch (flags & Hotkeys.relevant, keyCode) {
         case (commandModifiers, Hotkeys.backslashKey): return .split(.toggle)
@@ -896,6 +896,8 @@ public enum TabHotkeys {
         case (commandModifiers, Hotkeys.zeroKey): return .split(.resetRatio)
         case (commandModifiers, Hotkeys.tKey): return .openAppPicker
         case (commandModifiers, Hotkeys.kKey): return .openQuickSwitcher
+        case (commandModifiers, Hotkeys.up): return .desktop(.previous)
+        case (commandModifiers, Hotkeys.down): return .desktop(.next)
         default: return nil
         }
     }
@@ -937,6 +939,7 @@ public enum TabBarKeyAction: Equatable, Sendable {
     case split(SplitCommand)
     case openAppPicker
     case openQuickSwitcher
+    case desktop(DesktopStep)
     case activate
     case dismiss
 }
@@ -946,6 +949,10 @@ public enum TabBarKeys {
         let held = flags & Hotkeys.relevant
         if held == 0, let digit = TabHotkeys.digitKeyCodes.first(where: { $0.keyCode == keyCode })?.number {
             return .selectTab(digit)
+        }
+        if held == TabHotkeys.commandModifiers {
+            if keyCode == Hotkeys.up { return .desktop(.previous) }
+            if keyCode == Hotkeys.down { return .desktop(.next) }
         }
         switch keyCode {
         case Hotkeys.left, Hotkeys.up:

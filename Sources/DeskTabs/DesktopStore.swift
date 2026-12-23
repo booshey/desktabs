@@ -8,6 +8,17 @@ struct DesktopPlace: Hashable {
     let display: UInt32
 }
 
+/// Everything the switcher, a tab's menu, or a shortcut can ask of a display's desktops.
+enum DesktopCommand: Equatable {
+    case select(Int)
+    case step(DesktopStep)
+    case create(name: String)
+    case rename(Int, name: String)
+    case delete(Int)
+    case moveTab(windowID: UInt32, to: Int)
+    case moveTabToNew(windowID: UInt32, name: String)
+}
+
 /// Holds every place's desktops and remembers their names between launches.
 @MainActor
 final class DesktopStore {

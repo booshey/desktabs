@@ -57,6 +57,15 @@ func runParkingChecks() {
                "parks bottom left when a display is on the right")
     let parked = CGRect(origin: CGPoint(x: 999, y: 799), size: size)
     check(TabBarLayout.needsRescue(parked, displays: [left]), "a window left parked by a crash gets rescued")
-    checkEqual(WindowRehome.decide(frame: parked, space: 9, groupSpace: 1, groupDisplay: 1, arriving: false,
-                                   isParked: true, displays: [left, right]), .stay, "a parked window keeps its desktop")
+    func decide(existing: Set<UInt64>) -> WindowRehome.Decision {
+        WindowRehome.decide(frame: parked, space: 9, groupSpace: 1, groupDisplay: 1, arriving: false,
+                            parkedAmong: existing, displays: [left, right])
+    }
+    checkEqual(decide(existing: [1, 9]), .stay, "a parked window keeps its desktop when macOS counts it on a neighbor")
+    checkEqual(decide(existing: [9]), .resync, "a parked window rejoins when its Mission Control desktop is removed")
+    checkEqual(decide(existing: []), .stay, "a parked window stays when the desktops can't be read")
+    check(TabBarLayout.isParked(CGRect(x: 999, y: 768, width: 600, height: 500), at: CGPoint(x: 999, y: 799)),
+          "macOS keeping the title bar on screen still counts as parked")
+    check(!TabBarLayout.isParked(CGRect(x: 200, y: 768, width: 600, height: 500), at: CGPoint(x: 999, y: 799)),
+          "a window that moved itself back is not parked")
 }

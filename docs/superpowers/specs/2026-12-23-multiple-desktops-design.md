@@ -12,7 +12,7 @@ Let people create several desktops, each with its own set of tabbed windows, and
 
 ## Approaches
 
-1. **DeskTabs' own desktops (picked).** Windows on other desktops are moved to a bottom corner of their display, with 1 pt left on screen. Works per window and uses only the Accessibility access DeskTabs already has. Trade-off: the 1 pt sliver, and windows sit in the corner if DeskTabs crashes, until it is reopened.
+1. **DeskTabs' own desktops (picked).** Windows on other desktops are moved to a bottom corner of their display, with a 1 pt wide sliver left on screen. Works per window and uses only the Accessibility access DeskTabs already has. Trade-off: the 1 pt sliver, and windows sit in the corner if DeskTabs crashes, until it is reopened.
 2. **Drive Mission Control desktops.** macOS has no official way for an app to create them or move other apps' windows between them.
 3. **Hide or minimize windows.** Hiding works on whole apps, so two Chrome windows couldn't be on different desktops. Minimizing animates every window and fills the Dock.
 
@@ -64,7 +64,7 @@ Let people create several desktops, each with its own set of tabbed windows, and
 
 ## Risks
 
-- **Corner parking is untested on current macOS.** The plan proves it before any UI is built. If macOS refuses the position, stop and revisit the approach.
+- **Corner parking** worked on a test window on macOS 27, but not yet on real apps. macOS keeps the title bar on screen, so the sliver is 1 pt wide and as tall as the title bar. If an app refuses the position, stop and revisit the approach.
 - A display with neighbors on both sides has no free corner, so a 1 pt line may show on a neighbor.
 - Slow apps make a switch slower, because windows move one at a time.
 

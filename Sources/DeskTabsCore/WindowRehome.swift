@@ -11,10 +11,13 @@ public enum WindowRehome {
         case join(display: UInt32)
     }
 
-    /// `isParked` windows belong to a desktop that isn't showing, so where they sit says nothing about their group.
+    /// `parkedAmong` is set for a window waiting on a desktop that isn't showing, and lists the Mission Control
+    /// desktops that still exist. Where such a window sits says nothing about its group, so it only leaves when its own
+    /// Mission Control desktop is gone.
     public static func decide(frame: CGRect, space: UInt64?, groupSpace: UInt64, groupDisplay: UInt32,
-                              arriving: Bool, isParked: Bool = false, displays: [Display]) -> Decision {
-        guard !arriving, !isParked else { return .stay }
+                              arriving: Bool, parkedAmong existing: Set<UInt64>? = nil, displays: [Display]) -> Decision {
+        guard !arriving else { return .stay }
+        if let existing { return existing.isEmpty || existing.contains(groupSpace) ? .stay : .resync }
         if let space, space != groupSpace { return .resync }
         guard let other = display(holdingMostOf: frame, in: displays), other.id != groupDisplay else { return .stay }
         return .join(display: other.id)

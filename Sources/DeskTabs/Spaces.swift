@@ -24,6 +24,13 @@ enum Spaces {
         (currentEntry(on: display)?.space["ManagedSpaceID"] as? NSNumber)?.uint64Value
     }
 
+    /// Every desktop on every display; empty when macOS doesn't say.
+    static func all() -> Set<UInt64> {
+        let displays = managedDisplaySpaces(mainConnection()).takeRetainedValue() as? [[String: Any]] ?? []
+        let spaces = displays.flatMap { $0["Spaces"] as? [[String: Any]] ?? [] }
+        return Set(spaces.compactMap { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value })
+    }
+
     /// Identifies the desktop showing on `display` across restarts, unlike its number.
     static func storageKey(on display: CGDirectDisplayID) -> String? {
         guard let entry = currentEntry(on: display), let space = entry.space["uuid"] as? String else { return nil }

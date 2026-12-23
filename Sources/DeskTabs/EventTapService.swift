@@ -171,7 +171,6 @@ final class EventTapService: @unchecked Sendable {
             return true
         }
         guard keyTarget.withLock({ $0 }) else { return false }
-        if TabHotkeys.isSuppressed(keyCode: keyCode, flags: flags, superKey: s.hotkeyModifier) { return true }
         if let action = TabHotkeys.action(keyCode: keyCode, flags: flags, superKey: s.hotkeyModifier) {
             DispatchQueue.main.async { MainActor.assumeIsolated { onTabHotkey(action) } }
             return true

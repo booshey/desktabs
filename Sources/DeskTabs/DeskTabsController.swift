@@ -32,12 +32,16 @@ final class DeskTabsController {
         var lastSet: CGRect?
         /// The `contentFrame` this window was last fitted into (so fixed-size/narrow windows aren't re-stretched).
         var fittedIn: CGRect?
+        /// Where this window waits while its desktop isn't showing.
+        var parkedAt: CGPoint?
     }
 
     private struct Away {
         let window: AXUIElement
         let original: CGRect
         let neighbours: TabNeighbours?
+        /// The group it left, so it can go back to the same desktop.
+        let group: GroupKey
     }
 
     private struct WindowMeta {
@@ -119,6 +123,9 @@ final class DeskTabsController {
     var onOpenAppPicker: ((UInt32) -> Void)?
     /// Emitted when `⌃⌥K` (or bar `K`) requests the unified quick switcher on a display.
     var onOpenQuickSwitcher: ((UInt32) -> Void)?
+
+    /// Emitted when a display switches to a desktop without windows, so typing must not reach a parked one.
+    var onEmptyDesktop: ((UInt32) -> Void)?
 
     /// Emitted when macOS refuses to open an app the user picked.
     var onLaunchFailed: ((LaunchFailure) -> Void)?
@@ -722,6 +729,8 @@ final class DeskTabsController {
         case .openQuickSwitcher:
             onOpenQuickSwitcher?(display.id)
             return true
+        case .desktop(let step):
+            return performDesktop(.step(step), onDisplay: display.id)
         }
     }
 
@@ -746,6 +755,8 @@ final class DeskTabsController {
         case .openQuickSwitcher:
             onOpenQuickSwitcher?(display.id)
             return true
+        case .desktop(let step):
+            return performDesktop(.step(step), onDisplay: display.id)
         case .swap:
             return false
         }
@@ -793,6 +804,8 @@ final class DeskTabsController {
         case .openQuickSwitcher:
             onOpenQuickSwitcher?(displayID)
             return true
+        case .desktop(let step):
+            return performDesktop(.step(step), onDisplay: displayID)
         case .activate:
             guard let m = members[activeID] else { return false }
             Self.focusWindow(m.window)
@@ -805,6 +818,68 @@ final class DeskTabsController {
             updateKeyTarget(activeID)
             return true
         }
+    }
+
+    // MARK: - Desktops
+
+    @discardableResult
+    func performDesktop(_ command: DesktopCommand, onDisplay displayID: UInt32) -> Bool {
+        guard isOn, let place = currentKey(on: displayID)?.place else { return false }
+        switch command {
+        case .select(let id):
+            return switchDesktop(to: id, at: place)
+        case .step(let step):
+            guard let id = desktops.list(at: place).neighbor(step) else { return false }
+            return switchDesktop(to: id, at: place)
+        case .create(let name):
+            var created: Int?
+            desktops.update(at: place) { created = $0.add(name: name) }
+            return created.map { switchDesktop(to: $0, at: place) } ?? false
+        case .rename, .delete, .moveTab, .moveTabToNew:
+            return false
+        }
+    }
+
+    /// Shows another desktop, optionally on a particular tab. Its windows come forward before the old ones are parked,
+    /// so the change happens behind them.
+    @discardableResult
+    private func switchDesktop(to id: Int, at place: DesktopPlace, selecting windowID: UInt32? = nil) -> Bool {
+        let outgoing = activeKey(at: place)
+        let list = desktops.list(at: place)
+        guard isOn, canReadDesktop(), list.activeID != id, list.contains(id: id),
+              let display = showingDisplay(of: outgoing) else { return false }
+        pendingSplitLeft[outgoing] = nil
+        desktops.update(at: place) { $0.select(id: id) }
+        if let windowID { groups[activeKey(at: place)]?.select(id: windowID) }
+        showActiveDesktop(at: place, on: display)
+        feedback.tick()
+        return true
+    }
+
+    /// Brings the place's active desktop into its frames and focus, then parks everything else there.
+    private func showActiveDesktop(at place: DesktopPlace, on display: Display) {
+        splitPresentWork?.cancel(); splitPresentWork = nil
+        suppressingFocusPartner = false
+        let key = activeKey(at: place)
+        let incoming = groups[key]?.items.map(\.id) ?? []
+        let settled = ProcessInfo.processInfo.systemUptime + 2
+        for id in incoming where members[id]?.parkedAt != nil {
+            fight.userTouched(id: id)
+            members[id]?.lastSet = nil
+            members[id]?.fittedIn = nil
+            members[id]?.parkedAt = nil
+            arriving[id] = settled
+        }
+        placeShowing(force: false)
+        if let activeID = groups[key]?.activeID {
+            presentActiveSelection(in: key, on: display, previousSplit: nil, focusActive: true)
+            updateKeyTarget(activeID)
+        } else {
+            updateKeyTarget(nil)
+            onEmptyDesktop?(display.id)
+        }
+        parkHidden(force: false)
+        emitBarUpdate(displays: ScreenModel.current(), position: barPosition(), refreshMetadata: false)
     }
 
     // MARK: - Navigation & cross-display helpers
@@ -887,6 +962,7 @@ final class DeskTabsController {
         m.group = destKey
         m.lastSet = nil
         m.fittedIn = nil
+        m.parkedAt = nil
         members[id] = m
         arriving[id] = ProcessInfo.processInfo.systemUptime + 2
         return true
@@ -1101,8 +1177,15 @@ final class DeskTabsController {
             unreadRetries += 1
         }
 
+        let existingSpaces = Spaces.all()
         for (id, m) in members where !unread.contains(Self.pid(of: m.window)) {
             if showing[m.group.space] != nil, listed[id] == nil { leave(id); continue }
+            if isParked(m.group) {
+                if case .resync = WindowRehome.decide(frame: .null, space: nil, groupSpace: m.group.space,
+                                                      groupDisplay: m.group.display, arriving: false,
+                                                      parkedAmong: existingSpaces, displays: displays) { leave(id) }
+                continue
+            }
             let space = Spaces.space(of: m.window)
             if let until = arriving[id], space == m.group.space || ProcessInfo.processInfo.systemUptime >= until {
                 arriving[id] = nil
@@ -1133,7 +1216,11 @@ final class DeskTabsController {
         for (id, w) in listed where members[id] == nil {
             guard let space = Spaces.space(of: w), let frame = AX.frame(of: w),
                   let display = Self.display(showing: space, for: frame, in: showing) else { continue }
-            var key = activeKey(at: DesktopPlace(space: space, display: display.id))
+            let place = DesktopPlace(space: space, display: display.id)
+            var key = activeKey(at: place)
+            if let home = away[id]?.group, home.place == place, desktops.list(at: place).contains(id: home.desktop) {
+                key = home
+            }
             if !pendingAppLaunches.isEmpty, let app = NSRunningApplication(processIdentifier: Self.pid(of: w)) {
                 let appBundleID = app.bundleIdentifier?.lowercased()
                 let appURL = app.bundleURL?.standardizedFileURL
@@ -1205,7 +1292,38 @@ final class DeskTabsController {
         apply(forcePlacement: force || showingNow != lastShowing)
     }
 
+    /// Puts every window where it belongs: showing desktops in their frames, the rest out of sight.
     private func apply(forcePlacement: Bool) {
+        placeShowing(force: forcePlacement)
+        parkHidden(force: forcePlacement)
+    }
+
+    /// Parks windows whose desktop isn't showing. `force` also re-parks ones that moved or whose display changed.
+    private func parkHidden(force: Bool) {
+        guard isOn, canReadDesktop() else { return }
+        let displays = ScreenModel.current()
+        var placements: [WindowPlacement] = []
+        for (key, group) in groups where isParked(key) {
+            guard let display = displays.first(where: { $0.id == key.display }),
+                  Spaces.current(on: display.id) == key.space else { continue }
+            for item in group.items {
+                guard let m = members[item.id], force || m.parkedAt == nil, let frame = AX.frame(of: m.window) else { continue }
+                let origin = TabBarLayout.parkedOrigin(for: frame.size, on: display, among: displays)
+                // A nil `lastSet` keeps the move watcher from pulling the window back.
+                members[item.id]?.lastSet = nil
+                members[item.id]?.fittedIn = nil
+                members[item.id]?.parkedAt = origin
+                fight.userTouched(id: item.id)
+                if !TabBarLayout.isParked(frame, at: origin) {
+                    placements.append(WindowPlacement(window: m.window, frame: CGRect(origin: origin, size: frame.size)))
+                }
+            }
+        }
+        guard !placements.isEmpty else { return }
+        windows.applyGroup(placements)
+    }
+
+    private func placeShowing(force forcePlacement: Bool) {
         guard canReadDesktop() else { return }
         let displays = ScreenModel.current()
         let position = barPosition()
@@ -1513,7 +1631,7 @@ final class DeskTabsController {
         takeOut(id)
         guard !Self.isGone(m.window) else { return }
         away[id] = Away(window: m.window, original: m.original,
-                        neighbours: AppActions.isMinimized(m.window) ? neighbours : nil)
+                        neighbours: AppActions.isMinimized(m.window) ? neighbours : nil, group: m.group)
     }
 
     private func restoreAll() {
