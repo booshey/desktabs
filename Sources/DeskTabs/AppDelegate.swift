@@ -119,8 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tabBar?.focusBar(onDisplay: displayID)
         }
 
-        tabBar.onBarKeyChanged = { [weak ctrl] isKey in
-            ctrl?.barIsKey = isKey
+        tabBar.onBarKeyChanged = { [weak ctrl] isKey, displayID in
+            ctrl?.barKeyChanged(isKey, onDisplay: displayID)
         }
 
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
@@ -155,9 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.toggleEnabled()
         }
         eventTap.onTabHotkey = { [weak ctrl] action in
-            guard let ctrl else { return }
-            if let focused = AppDelegate.focusedWindow(), ctrl.perform(action, on: focused) { return }
-            _ = ctrl.performOnActiveDisplay(action)
+            _ = ctrl?.perform(action)
         }
         eventTap.onMouseUp = { [weak ctrl] in
             ctrl?.mouseUp()

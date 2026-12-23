@@ -64,7 +64,7 @@ final class TabBarController {
     var onReorderWindow: ((UInt32, Int, UInt32) -> Void)?
     var onKeyAction: ((TabBarKeyAction, UInt32) -> Void)?
     /// Emitted when a tab bar gains or loses keyboard focus.
-    var onBarKeyChanged: ((Bool) -> Void)?
+    var onBarKeyChanged: ((Bool, UInt32) -> Void)?
     var onSplitCommand: ((SplitCommand, UInt32) -> Void)?
     var onOpenApp: ((URL, AppLaunchMode, UInt32) -> Void)?
     var onTogglePin: ((UInt32, UInt32) -> Void)?
@@ -235,7 +235,7 @@ final class TabBarController {
     private func makePanel(for displayID: UInt32) -> DeskTabsBarPanel {
         let panel = DeskTabsBarPanel(displayID: displayID)
         panel.accentColor = accentColor
-        panel.onKeyChanged = { [weak self] isKey in self?.onBarKeyChanged?(isKey) }
+        panel.onKeyChanged = { [weak self] isKey in self?.onBarKeyChanged?(isKey, displayID) }
         panel.onSelect = { [weak self] windowID in
             guard let self else { return }
             self.dismissAppPicker()

@@ -35,7 +35,7 @@ Let people create several desktops, each with its own set of tabbed windows, and
 - New and Rename open a small dialog with a labelled Name field. A blank name uses the suggestion ("Desktop 2"). Names are trimmed and capped at 40 characters; duplicates are allowed. **(my call)**
 - New Desktop switches to the new, empty desktop. **(my call)**
 
-**Switching.** From the menu, or `⌃↑` (previous) and `⌃↓` (next), stopping at the ends. Like `⌃←`/`⌃→` for tabs, these work whichever window has focus while DeskTabs is on, and replace Mission Control and App Exposé. Tabs and windows swap together. Each desktop keeps its order, pins, split and active tab.
+**Switching.** From the menu, or `⌃↑` (previous) and `⌃↓` (next), stopping at the ends. Like `⌃←`/`⌃→` for tabs, these work whichever window has focus while DeskTabs is on, and replace Mission Control and App Exposé. They act on the display that has keyboard focus and do nothing at the end of its list; the pointer decides only when the focused window isn't a tab. Tabs and windows swap together. Each desktop keeps its order, pins, split and active tab.
 
 **Moving with the keyboard.** `⌃⌥↑` and `⌃⌥↓` take the active tab to the previous or next desktop and show it there, as `⌃⌥←`/`⌃⌥→` move it along the bar. They are fixed, like `⌃⌥T` and `⌃⌥K`, whatever `super` is set to, so a `⌘` or `⇧` super doesn't take `⌘↑` or `⇧↑` from other apps. **(my call)**
 
@@ -69,7 +69,7 @@ Let people create several desktops, each with its own set of tabbed windows, and
 ## Risks
 
 - **Corner parking** worked on a test window on macOS 27, but not yet on real apps. macOS keeps the title bar on screen, so the sliver is 1 pt wide and as tall as the title bar. If an app refuses the position, stop and revisit the approach.
-- A display with neighbors on both sides has no free corner, so a strip about as tall as a title bar and as wide as the window may show at the bottom of a neighbor.
+- A display with neighbors on both sides has no free corner, so a strip as wide as the window may show at the bottom of a neighbor: about as tall as a title bar when the displays line up at the bottom, and taller when a neighbor reaches lower. A display above a wider one can also leave part of a window showing on the one below. Both are worked out from the layout, not seen on real displays.
 - Slow apps make a switch slower, because windows move one at a time.
 
 ## Left to the builder
