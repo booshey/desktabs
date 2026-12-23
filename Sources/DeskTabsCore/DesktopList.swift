@@ -85,12 +85,27 @@ public struct DesktopList: Equatable, Sendable {
     }
 }
 
-/// Decides whether focus landing on a window from another desktop should bring that desktop up.
+/// Decides what to do when focus lands on a window from another desktop.
 public enum DesktopFollow {
-    public static let settleTime: TimeInterval = 0.5
+    public enum Outcome: Equatable, Sendable {
+        /// Focus has already moved on.
+        case ignore
+        /// A new window was just asked for; look again shortly.
+        case wait
+        /// Show that window's desktop.
+        case follow
+        /// macOS picked the window by itself: focus the showing desktop again.
+        case takeBack
+    }
 
-    /// False when macOS only picked the window because the active one closed, or while an earlier switch settles.
-    public static func shouldSwitch(stillFocused: Bool, previousActiveExists: Bool, sinceSwitch: TimeInterval) -> Bool {
-        stillFocused && previousActiveExists && sinceSwitch >= settleTime
+    public static let settleTime: TimeInterval = 0.5
+    /// How long a new window gets to appear before the app's existing window counts as the answer.
+    public static let launchPatience: TimeInterval = 2
+
+    public static func decide(stillFocused: Bool, previousActiveExists: Bool, sinceSwitch: TimeInterval,
+                              launchPending: Bool, waited: TimeInterval) -> Outcome {
+        guard stillFocused else { return .ignore }
+        if launchPending, waited < launchPatience { return .wait }
+        return previousActiveExists && sinceSwitch >= settleTime ? .follow : .takeBack
     }
 }

@@ -65,7 +65,7 @@ Let people create several desktops, each with its own set of tabbed windows, and
 ## Risks
 
 - **Corner parking** worked on a test window on macOS 27, but not yet on real apps. macOS keeps the title bar on screen, so the sliver is 1 pt wide and as tall as the title bar. If an app refuses the position, stop and revisit the approach.
-- A display with neighbors on both sides has no free corner, so a 1 pt line may show on a neighbor.
+- A display with neighbors on both sides has no free corner, so a strip about as tall as a title bar and as wide as the window may show at the bottom of a neighbor.
 - Slow apps make a switch slower, because windows move one at a time.
 
 ## Left to the builder

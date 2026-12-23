@@ -445,6 +445,7 @@ public enum TabBarLayout {
     public static let pinnedTabWidth: CGFloat = 44
     public static let frameTolerance: CGFloat = 2
     public static let splitGap: CGFloat = 4
+    public static let parkedTitleBarHeight: CGFloat = 32
     public static let parkedTitleBarAllowance: CGFloat = 96
     public static let minSplitPaneWidth: CGFloat = 240
     public static let splitButtonWidth: CGFloat = 34
@@ -839,8 +840,9 @@ public enum TabBarLayout {
         return onScreen < frame.width * frame.height * 0.05
     }
 
-    /// Where a window on another desktop waits: a bottom corner of its display with 1 pt left on screen, so macOS
-    /// keeps it on that display. Uses the corner that covers the least of any other display, right on a tie.
+    /// Where a window on another desktop waits: a bottom corner of its display with 1 pt of its width left on screen,
+    /// so macOS keeps it on that display. macOS also lifts it to keep the title bar visible. Uses the corner where that
+    /// covers the least of any other display, right on a tie.
     public static func parkedOrigin(for size: CGSize, on display: Display, among displays: [Display]) -> CGPoint {
         let y = display.frame.maxY - 1
         let right = CGPoint(x: display.frame.maxX - 1, y: y)
@@ -848,7 +850,8 @@ public enum TabBarLayout {
         func covered(_ origin: CGPoint) -> CGFloat {
             displays.reduce(0) { sum, d in
                 guard d.id != display.id else { return sum }
-                let i = d.frame.intersection(CGRect(origin: origin, size: size))
+                let lifted = CGPoint(x: origin.x, y: display.frame.maxY - parkedTitleBarHeight)
+                let i = d.frame.intersection(CGRect(origin: lifted, size: size))
                 return sum + (i.isNull ? 0 : i.width * i.height)
             }
         }

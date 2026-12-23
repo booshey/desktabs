@@ -55,6 +55,10 @@ func runParkingChecks() {
     checkEqual(TabBarLayout.parkedOrigin(for: size, on: left, among: [left]), CGPoint(x: 999, y: 799), "parks bottom right")
     checkEqual(TabBarLayout.parkedOrigin(for: size, on: left, among: [left, right]), CGPoint(x: -599, y: 799),
                "parks bottom left when a display is on the right")
+    let shorterRight = Display(id: 3, frame: CGRect(x: 1000, y: 0, width: 1000, height: 790),
+                               visibleFrame: CGRect(x: 1000, y: 0, width: 1000, height: 790))
+    checkEqual(TabBarLayout.parkedOrigin(for: size, on: left, among: [left, shorterRight]).x, -599,
+               "allows for the title bar macOS keeps on screen when picking a corner")
     let parked = CGRect(origin: CGPoint(x: 999, y: 799), size: size)
     check(TabBarLayout.needsRescue(parked, displays: [left]), "a window left parked by a crash gets rescued")
     func decide(existing: Set<UInt64>) -> WindowRehome.Decision {
@@ -71,12 +75,17 @@ func runParkingChecks() {
 }
 
 func runDesktopFollowChecks() {
-    func follows(focused: Bool = true, activeExists: Bool = true, sinceSwitch: Double = 5) -> Bool {
-        DesktopFollow.shouldSwitch(stillFocused: focused, previousActiveExists: activeExists, sinceSwitch: sinceSwitch)
+    func outcome(focused: Bool = true, activeExists: Bool = true, sinceSwitch: Double = 5,
+                 launching: Bool = false, waited: Double = 0.15) -> DesktopFollow.Outcome {
+        DesktopFollow.decide(stillFocused: focused, previousActiveExists: activeExists, sinceSwitch: sinceSwitch,
+                             launchPending: launching, waited: waited)
     }
-    check(follows(), "follows a window the user picked")
-    check(!follows(activeExists: false), "stays when the active window just closed")
-    check(!follows(focused: false), "ignores focus that moved on")
-    check(!follows(sinceSwitch: 0.2), "ignores focus settling after a switch")
-    check(follows(sinceSwitch: 0.5), "follows again after half a second")
+    checkEqual(outcome(), .follow, "follows a window the user picked")
+    checkEqual(outcome(activeExists: false), .takeBack, "stays when the active window just closed")
+    checkEqual(outcome(focused: false), .ignore, "ignores focus that moved on")
+    checkEqual(outcome(sinceSwitch: 0.2), .takeBack, "takes back focus settling after a switch")
+    checkEqual(outcome(sinceSwitch: 0.5), .follow, "follows again after half a second")
+    checkEqual(outcome(launching: true), .wait, "waits for a new window opened from this desktop")
+    checkEqual(outcome(launching: true, waited: 2), .follow, "goes to the app's window when no new one appears")
+    checkEqual(outcome(focused: false, launching: true), .ignore, "stops waiting once the new window has focus")
 }

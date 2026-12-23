@@ -30,11 +30,14 @@ final class WindowController {
     static let enhancedUIRestoreDelay: TimeInterval = 1.5
     static let probeTimeout: Float = 0.02
 
-    func place(_ frame: CGRect, of window: AXUIElement) {
+    /// Returns false when the app didn't take the new position, usually because it is busy.
+    @discardableResult
+    func place(_ frame: CGRect, of window: AXUIElement) -> Bool {
         AXUIElementSetMessagingTimeout(window, WindowWatcher.messagingTimeout)
         setSize(frame.size, of: window)
-        setPosition(frame.origin, of: window)
+        let moved = setPosition(frame.origin, of: window)
         setSize(frame.size, of: window)
+        return moved
     }
 
     /// Places a batch of windows immediately (size → position → size) and runs `completion`.
