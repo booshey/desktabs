@@ -122,6 +122,12 @@ final class DeskTabsController {
     private(set) var keyTarget = false {
         didSet { if keyTarget != oldValue { onKeyTarget?(keyTarget) } }
     }
+    /// The focused window's id, or nil when there is none or its app hasn't reported it yet.
+    private var focusedID: UInt32?
+    /// Whether the tab bar has keyboard focus, as it does on a desktop without windows.
+    var barIsKey = false {
+        didSet { if barIsKey != oldValue { updateKeyTarget(focusedID) } }
+    }
 
     /// Emitted whenever any display's tab bar state changes.
     var onBarUpdate: (([UInt32: TabBarDisplayState]) -> Void)?
@@ -1122,7 +1128,7 @@ final class DeskTabsController {
         case .windowsChanged: windowsChangedPending = true; scheduleSync()
         case .spaceChanged: scheduleSync()
         case .focused(let window): updateKeyTarget(Spaces.windowNumber(of: window)); focus(window)
-        case .focusedNone: keyTarget = false
+        case .focusedNone: updateKeyTarget(nil)
         case .frameChanged(let window): frameChanged(window)
         }
     }
@@ -1155,8 +1161,16 @@ final class DeskTabsController {
     }
 
     private func frameChanged(_ window: AXUIElement) {
-        guard !windows.isApplyingGroup, !isResizingSplit, let id = Spaces.windowNumber(of: window),
-              let lastSet = members[id]?.lastSet, let frame = AX.frame(of: window),
+        guard !windows.isApplyingGroup, !isResizingSplit, let id = Spaces.windowNumber(of: window) else { return }
+        if let parkedAt = members[id]?.parkedAt {
+            // Another app moved a parked window back into view.
+            if let frame = AX.frame(of: window), !TabBarLayout.isParked(frame, at: parkedAt) {
+                members[id]?.parkedAt = nil
+                retryPlacement()
+            }
+            return
+        }
+        guard let lastSet = members[id]?.lastSet, let frame = AX.frame(of: window),
               !TabBarLayout.framesMatch(frame, lastSet) else { return }
         unsettled.insert(id)
         if isUserMoving(frame) { userMoved.insert(id) }
@@ -1243,7 +1257,11 @@ final class DeskTabsController {
     }
 
     private func updateKeyTarget(_ id: UInt32?) {
-        keyTarget = id.map { members[$0] != nil } ?? false
+        focusedID = id
+        let frontPID = id == nil ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        keyTarget = TabHotkeys.takesKeys(focusedIsTab: id.map { members[$0] != nil },
+                                         frontAppHasTab: members.values.contains { Self.pid(of: $0.window) == frontPID },
+                                         barIsKey: barIsKey)
     }
 
     // MARK: - Sync & Layout
@@ -1685,6 +1703,11 @@ final class DeskTabsController {
             let centered = Self.centeredFrame(size: actual.size, in: target)
             windows.place(centered, of: m.window)
             members[id]?.lastSet = AX.frame(of: m.window) ?? centered
+        } else if let actual, abs(actual.minX - target.minX) > 2 || abs(actual.minY - target.minY) > 2 {
+            // Something else moved it at the same moment: check again instead of accepting that place.
+            members[id]?.lastSet = CGRect(origin: target.origin, size: actual.size)
+            unsettled.insert(id)
+            scheduleSettle()
         } else {
             members[id]?.lastSet = actual ?? target
         }

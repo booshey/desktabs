@@ -116,6 +116,13 @@ func runDeskTabsLayoutChecks() {
         checkEqual(TabHotkeys.action(keyCode: code, flags: sup, superKey: sup), .selectTab(num), "super+\(num) selects tab \(num)")
     }
     checkEqual(TabHotkeys.action(keyCode: 18, flags: sup | Hotkeys.shift, superKey: sup), nil, "extra shift does not match digit")
+
+    // Who gets the shortcuts: a tiling app may use the same keys, so none may slip through while tabs are in use
+    check(TabHotkeys.takesKeys(focusedIsTab: true, frontAppHasTab: true, barIsKey: false), "a tab's window takes shortcuts")
+    check(!TabHotkeys.takesKeys(focusedIsTab: false, frontAppHasTab: true, barIsKey: false), "another window keeps its own shortcuts")
+    check(TabHotkeys.takesKeys(focusedIsTab: false, frontAppHasTab: false, barIsKey: true), "an empty desktop's bar takes shortcuts")
+    check(TabHotkeys.takesKeys(focusedIsTab: nil, frontAppHasTab: true, barIsKey: false), "a tab's app that hasn't reported focus yet takes shortcuts")
+    check(!TabHotkeys.takesKeys(focusedIsTab: nil, frontAppHasTab: false, barIsKey: false), "an app without tabs keeps its shortcuts")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.left, flags: Hotkeys.control), .select(.left), "ctrl+left switches to previous tab")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.right, flags: Hotkeys.control), .select(.right), "ctrl+right switches to next tab")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.up, flags: Hotkeys.control), nil, "ctrl+up stays native Mission Control")

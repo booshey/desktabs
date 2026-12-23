@@ -56,6 +56,8 @@ final class TabBarController {
     var onCloseWindow: ((UInt32, UInt32) -> Void)?
     var onReorderWindow: ((UInt32, Int, UInt32) -> Void)?
     var onKeyAction: ((TabBarKeyAction, UInt32) -> Void)?
+    /// Emitted when a tab bar gains or loses keyboard focus.
+    var onBarKeyChanged: ((Bool) -> Void)?
     var onSplitCommand: ((SplitCommand, UInt32) -> Void)?
     var onOpenApp: ((URL, AppLaunchMode, UInt32) -> Void)?
     var onTogglePin: ((UInt32, UInt32) -> Void)?
@@ -226,6 +228,7 @@ final class TabBarController {
     private func makePanel(for displayID: UInt32) -> DeskTabsBarPanel {
         let panel = DeskTabsBarPanel(displayID: displayID)
         panel.accentColor = accentColor
+        panel.onKeyChanged = { [weak self] isKey in self?.onBarKeyChanged?(isKey) }
         panel.onSelect = { [weak self] windowID in
             guard let self else { return }
             self.dismissAppPicker()
@@ -604,6 +607,7 @@ private final class DeskTabsBackdropPanel: NSPanel {
 private final class DeskTabsBarPanel: NSPanel {
     let displayID: UInt32
     var onSelect: ((UInt32) -> Void)?
+    var onKeyChanged: ((Bool) -> Void)?
     var onClose: ((UInt32) -> Void)?
     var onHoverEnter: ((UInt32, CGRect) -> Void)?
     var onHoverExit: ((UInt32) -> Void)?
@@ -744,11 +748,13 @@ private final class DeskTabsBarPanel: NSPanel {
     override func becomeKey() {
         super.becomeKey()
         for tab in tabs.values { tab.isBarKey = true }
+        onKeyChanged?(true)
     }
 
     override func resignKey() {
         super.resignKey()
         for tab in tabs.values { tab.isBarKey = false }
+        onKeyChanged?(false)
     }
 
     override func keyDown(with event: NSEvent) {

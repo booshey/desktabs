@@ -119,6 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             tabBar?.focusBar(onDisplay: displayID)
         }
 
+        tabBar.onBarKeyChanged = { [weak ctrl] isKey in
+            ctrl?.barIsKey = isKey
+        }
+
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
             _ = ctrl?.select(windowID: windowID, onDisplay: displayID)
         }

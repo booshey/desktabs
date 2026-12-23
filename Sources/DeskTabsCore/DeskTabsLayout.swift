@@ -922,6 +922,12 @@ public enum TabHotkeys {
         }
     }
 
+    /// Whether DeskTabs takes its shortcuts now, or leaves them to other apps. `focusedIsTab` is nil when no window has
+    /// focus or its app hasn't said which one does, as right after a desktop switch.
+    public static func takesKeys(focusedIsTab: Bool?, frontAppHasTab: Bool, barIsKey: Bool) -> Bool {
+        barIsKey || (focusedIsTab ?? frontAppHasTab)
+    }
+
     public static func action(keyCode: Int64, flags: UInt64, superKey: UInt64) -> TabAction? {
         if let ctrl = ctrlArrow(keyCode: keyCode, flags: flags) { return ctrl }
         if let command = command(keyCode: keyCode, flags: flags) { return command }
