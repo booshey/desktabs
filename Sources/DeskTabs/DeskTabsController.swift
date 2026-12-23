@@ -1165,6 +1165,8 @@ final class DeskTabsController {
         let insertAt = side == .right ? 0 : (groups[destKey]?.items.count ?? 0)
         guard moveIntoGroup(id, destKey, at: insertAt) else { return false }
         apply(forcePlacement: true)
+        // Bring this display's next tab forward without giving it focus.
+        presentActiveSelection(in: key, on: display, previousSplit: nil, focusActive: false)
         if let w = members[id]?.window { Self.focusWindow(w) }
         feedback.tick()
         return true
