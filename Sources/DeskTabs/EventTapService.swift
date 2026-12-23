@@ -17,7 +17,7 @@ struct TapSettings: Sendable {
     var swipeFingers: Int = 4
 }
 
-/// Session event tap on its own high-priority thread: captures DeskTabs keyboard shortcuts (`⌃←/→`, `super + ←/→`,
+/// Session event tap on its own high-priority thread: captures DeskTabs keyboard shortcuts (`⌃` + arrows, `super + ←/→`,
 /// `super + ⇧ + ←/→`, `super + 1–9`, global toggle), watches left-mouse-up for window drag settle, and runs the
 /// multi-finger trackpad touch source + Dock-swipe gate so 3-/4-finger swipes switch tabs and DeskTabs desktops instead
 /// of macOS desktops and Mission Control.
@@ -166,7 +166,7 @@ final class EventTapService: @unchecked Sendable {
         }
         guard s.enabled, let onTabHotkey else { return false }
 
-        // Native ⌃← / ⌃→ always switch window tabs instead of desktops while DeskTabs is active.
+        // Native ⌃ + arrows always switch window tabs and DeskTabs desktops while DeskTabs is active.
         if let action = TabHotkeys.ctrlArrow(keyCode: keyCode, flags: flags) {
             DispatchQueue.main.async { MainActor.assumeIsolated { onTabHotkey(action) } }
             return true

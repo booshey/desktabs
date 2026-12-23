@@ -35,7 +35,9 @@ Let people create several desktops, each with its own set of tabbed windows, and
 - New and Rename open a small dialog with a labelled Name field. A blank name uses the suggestion ("Desktop 2"). Names are trimmed and capped at 40 characters; duplicates are allowed. **(my call)**
 - New Desktop switches to the new, empty desktop. **(my call)**
 
-**Switching.** From the menu, or `⌃⌥↑` (previous) and `⌃⌥↓` (next), stopping at the ends. Tabs and windows swap together. Each desktop keeps its order, pins, split and active tab. The shortcuts are fixed, like `⌃⌥T` and `⌃⌥K`, whatever `super` is set to. **(my call)** This means people who changed `super` lose `⌃⌥↑`/`⌃⌥↓` in window-tiling apps while a DeskTabs window is focused.
+**Switching.** From the menu, or `⌃↑` (previous) and `⌃↓` (next), stopping at the ends. Like `⌃←`/`⌃→` for tabs, these work whichever window has focus while DeskTabs is on, and replace Mission Control and App Exposé. Tabs and windows swap together. Each desktop keeps its order, pins, split and active tab.
+
+**Moving with the keyboard.** `⌃⌥↑` and `⌃⌥↓` take the active tab to the previous or next desktop and show it there, as `⌃⌥←`/`⌃⌥→` move it along the bar. They are fixed, like `⌃⌥T` and `⌃⌥K`, whatever `super` is set to, so a `⌘` or `⇧` super doesn't take `⌘↑` or `⇧↑` from other apps. **(my call)**
 
 **Swiping.** With the finger count set for tab swipes, up goes to the next desktop and down to the previous one, one per swipe. Direction follows the tab swipes: the fingers push the content. **(my call)** macOS never sees those swipes while DeskTabs is on, so they don't open Mission Control or App Exposé, even with one desktop. Pinches still reach macOS.
 

@@ -125,7 +125,8 @@ func runDeskTabsLayoutChecks() {
     check(!TabHotkeys.takesKeys(focusedIsTab: nil, frontAppHasTab: false, barIsKey: false), "an app without tabs keeps its shortcuts")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.left, flags: Hotkeys.control), .select(.left), "ctrl+left switches to previous tab")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.right, flags: Hotkeys.control), .select(.right), "ctrl+right switches to next tab")
-    checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.up, flags: Hotkeys.control), nil, "ctrl+up stays native Mission Control")
+    checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.up, flags: Hotkeys.control), .desktop(.previous), "ctrl+up goes to the previous desktop")
+    checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.down, flags: Hotkeys.control), .desktop(.next), "ctrl+down goes to the next desktop")
     checkEqual(TabHotkeys.ctrlArrow(keyCode: Hotkeys.left, flags: Hotkeys.control | Hotkeys.command), nil, "ctrl+cmd+left is not plain ctrl+arrow")
     checkEqual(TabHotkeys.action(keyCode: Hotkeys.right, flags: Hotkeys.control, superKey: sup), .select(.right), "ctrl+right works with any superKey")
 
@@ -477,18 +478,18 @@ func runCommandShortcutChecks() {
             checkEqual(TabHotkeys.action(keyCode: key, flags: superKey, superKey: superKey), nil, "a single-key super leaves key \(key) to the app")
         }
         checkEqual(TabHotkeys.action(keyCode: Hotkeys.tKey, flags: ctrlOpt, superKey: superKey), .openAppPicker, "ctrl+opt+T works with any super")
-        for arrow in [Hotkeys.up, Hotkeys.down] {
+        for arrow in [Hotkeys.up, Hotkeys.down] where superKey != Hotkeys.control {   // ⌃↑/↓ always switch desktops
             checkEqual(TabHotkeys.action(keyCode: arrow, flags: superKey, superKey: superKey), nil, "a single-key super leaves up and down to the app")
         }
     }
     for superKey in [ctrlOpt, Hotkeys.command, Hotkeys.shift] {
-        checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: ctrlOpt, superKey: superKey), .desktop(.previous), "ctrl+opt+up goes to the previous desktop")
-        checkEqual(TabHotkeys.action(keyCode: Hotkeys.down, flags: ctrlOpt, superKey: superKey), .desktop(.next), "ctrl+opt+down goes to the next desktop")
+        checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: ctrlOpt, superKey: superKey), .moveToDesktop(.previous), "ctrl+opt+up takes the tab to the previous desktop")
+        checkEqual(TabHotkeys.action(keyCode: Hotkeys.down, flags: ctrlOpt, superKey: superKey), .moveToDesktop(.next), "ctrl+opt+down takes the tab to the next desktop")
     }
-    checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: Hotkeys.control, superKey: ctrlOpt), nil, "ctrl+up still opens Mission Control")
+    checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: Hotkeys.control, superKey: ctrlOpt), .desktop(.previous), "ctrl+up changes desktop whatever super is")
     checkEqual(TabHotkeys.action(keyCode: Hotkeys.up, flags: ctrlOpt | Hotkeys.shift, superKey: ctrlOpt), nil, "ctrl+opt+shift+up is left alone")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.up, flags: ctrlOpt), .desktop(.previous), "previous desktop works when the bar has focus")
-    checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: ctrlOpt), .desktop(.next), "next desktop works when the bar has focus")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.up, flags: Hotkeys.control), .desktop(.previous), "previous desktop works when the bar has focus")
+    checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: Hotkeys.control), .desktop(.next), "next desktop works when the bar has focus")
     checkEqual(TabBarKeys.action(keyCode: Hotkeys.down, flags: 0), .select(.right), "plain down still moves along the tabs")
 }
 

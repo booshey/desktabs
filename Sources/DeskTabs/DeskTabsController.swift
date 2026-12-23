@@ -12,7 +12,7 @@ struct LaunchFailure {
 
 /// Core DeskTabs controller: wraps every eligible window on each showing desktop inside a padded Liquid Glass
 /// parent frame with a floating browser-style tab bar, instant tab switching, drag-to-reorder, close-to-quit,
-/// ⌃←/⌃→ + super shortcuts + 1–9 jump, and 3-/4-finger horizontal swipes.
+/// ⌃ + arrows + super shortcuts + 1–9 jump, and 3-/4-finger horizontal swipes.
 @MainActor
 final class DeskTabsController {
     /// One DeskTabs desktop: which Mission Control desktop and display it's on, and its ID in that place's list.
@@ -750,7 +750,7 @@ final class DeskTabsController {
         }
     }
 
-    /// Global shortcuts (`⌃←/→`, `super + ←/→`, `super + ⇧ + ←/→`, `super + 1–9`, split shortcuts).
+    /// Global shortcuts (`⌃` + arrows, `⌃⌥↑/↓`, `super + ←/→`, `super + ⇧ + ←/→`, `super + 1–9`, split shortcuts).
     @discardableResult
     func perform(_ action: TabAction, on window: AXUIElement) -> Bool {
         guard isOn, let id = Spaces.windowNumber(of: window), let key = members[id]?.group,
@@ -772,10 +772,12 @@ final class DeskTabsController {
             return true
         case .desktop(let step):
             return performDesktop(.step(step), onDisplay: display.id)
+        case .moveToDesktop(let step):
+            return moveTab(id, toward: step, from: key)
         }
     }
 
-    /// Fallback for `⌃←/→` when focus is on the tab bar or a non-wrapped window: switches tabs on the pointer's display.
+    /// Fallback for `⌃` + arrows when focus is on the tab bar or a non-wrapped window: switches tabs or desktops on the pointer's display.
     @discardableResult
     func performOnActiveDisplay(_ action: TabAction) -> Bool {
         guard isOn else { return false }
@@ -798,7 +800,7 @@ final class DeskTabsController {
             return true
         case .desktop(let step):
             return performDesktop(.step(step), onDisplay: display.id)
-        case .swap:
+        case .swap, .moveToDesktop:
             return false
         }
     }
@@ -923,6 +925,13 @@ final class DeskTabsController {
     }
 
     /// Removes a desktop and hands its tabs to its neighbor. No window closes.
+    /// Moves a tab to the next or previous desktop on its display and shows it there.
+    private func moveTab(_ windowID: UInt32, toward step: DesktopStep, from source: GroupKey) -> Bool {
+        guard canReadDesktop(), let id = desktops.list(at: source.place).neighbor(step),
+              moveIntoGroup(windowID, GroupKey(place: source.place, desktop: id), at: nil) else { return false }
+        return switchDesktop(to: id, at: source.place, selecting: windowID)
+    }
+
     /// Moves a tab to a desktop on another display.
     private func moveTab(_ windowID: UInt32, from place: DesktopPlace, to destination: GroupKey) -> Bool {
         let source = activeKey(at: place)

@@ -882,12 +882,14 @@ public enum TabAction: Equatable, Sendable {
     case openAppPicker
     case openQuickSwitcher
     case desktop(DesktopStep)
+    /// Takes the focused window's tab along to the desktop.
+    case moveToDesktop(DesktopStep)
 }
 
-/// Keyboard shortcuts when DeskTabs is active:
-/// ⌃ + ←/→ (native desktop-switch keys) switch tabs, super + ←/→ (or super + ⇧ + ←/→) reorder tab / move across displays,
+/// Keyboard shortcuts when DeskTabs is active: ⌃ + arrow goes somewhere, ⌃⌥ + arrow takes the tab along.
+/// ⌃ + ←/→ (native desktop-switch keys) switch tabs, ⌃ + ↑/↓ (Mission Control and App Exposé) switch desktops, super + ←/→ (or super + ⇧ + ←/→) reorder tab / move across displays,
 /// super + 1–9 jump to tab (9 = last tab).
-/// Split, picker, and switcher shortcuts always use ⌃⌥, whatever `super` is: a single-key super such as ⌘ or ⇧
+/// Split, picker, switcher, and move-to-desktop shortcuts always use ⌃⌥, whatever `super` is: a single-key super such as ⌘ or ⇧
 /// would take ⌘T, ⌘[ or a typed capital T away from the focused app.
 public enum TabHotkeys {
     /// macOS virtual key codes for ANSI top-row digits 1...9.
@@ -895,12 +897,15 @@ public enum TabHotkeys {
         (18, 1), (19, 2), (20, 3), (21, 4), (23, 5), (22, 6), (26, 7), (28, 8), (25, 9),
     ]
 
-    /// Native macOS ⌃← / ⌃→ (normally switch desktops) switch window tabs while DeskTabs is active.
+    /// While DeskTabs is active, native macOS ⌃← / ⌃→ (normally switch desktops) switch window tabs, and ⌃↑ / ⌃↓
+    /// (normally Mission Control and App Exposé) switch DeskTabs desktops.
     public static func ctrlArrow(keyCode: Int64, flags: UInt64) -> TabAction? {
         guard flags & Hotkeys.relevant == Hotkeys.control else { return nil }
         switch keyCode {
         case Hotkeys.left: return .select(.left)
         case Hotkeys.right: return .select(.right)
+        case Hotkeys.up: return .desktop(.previous)
+        case Hotkeys.down: return .desktop(.next)
         default: return nil
         }
     }
@@ -916,8 +921,8 @@ public enum TabHotkeys {
         case (commandModifiers, Hotkeys.zeroKey): return .split(.resetRatio)
         case (commandModifiers, Hotkeys.tKey): return .openAppPicker
         case (commandModifiers, Hotkeys.kKey): return .openQuickSwitcher
-        case (commandModifiers, Hotkeys.up): return .desktop(.previous)
-        case (commandModifiers, Hotkeys.down): return .desktop(.next)
+        case (commandModifiers, Hotkeys.up): return .moveToDesktop(.previous)
+        case (commandModifiers, Hotkeys.down): return .moveToDesktop(.next)
         default: return nil
         }
     }
@@ -976,7 +981,7 @@ public enum TabBarKeys {
         if held == 0, let digit = TabHotkeys.digitKeyCodes.first(where: { $0.keyCode == keyCode })?.number {
             return .selectTab(digit)
         }
-        if held == TabHotkeys.commandModifiers {
+        if held == Hotkeys.control {
             if keyCode == Hotkeys.up { return .desktop(.previous) }
             if keyCode == Hotkeys.down { return .desktop(.next) }
         }
