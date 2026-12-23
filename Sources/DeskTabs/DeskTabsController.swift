@@ -15,7 +15,13 @@ struct LaunchFailure {
 /// ⌃←/⌃→ + super shortcuts + 1–9 jump, and 3-/4-finger horizontal swipes.
 @MainActor
 final class DeskTabsController {
-    private struct GroupKey: Hashable { let space: UInt64; let display: UInt32 }
+    /// One DeskTabs desktop: which Mission Control desktop and display it's on, and its ID in that place's list.
+    private struct GroupKey: Hashable {
+        let place: DesktopPlace
+        let desktop: Int
+        var space: UInt64 { place.space }
+        var display: UInt32 { place.display }
+    }
 
     private struct Member {
         let window: AXUIElement
@@ -49,6 +55,7 @@ final class DeskTabsController {
     private let barPosition: () -> TabBarPosition
     private let feedback: Feedback
     private let watcher = WindowWatcher()
+    private let desktops = DesktopStore()
     private let badgeMonitor = DockBadgeMonitor()
 
     private struct PendingAppLaunch {
@@ -153,6 +160,7 @@ final class DeskTabsController {
             unsettled = []; userMoved = []; uncounted = []; fight = FightGuard()
             windowsChangedPending = false; unreadRetries = 0; lastUnread = []
             restoreAll()
+            desktops.reset()
             keyTarget = false
             arriving = [:]
             lastShowing = []
@@ -284,8 +292,7 @@ final class DeskTabsController {
 
     /// Completes a pending split by placing `rightWindowID` in the right pane alongside the pending left window.
     private func completeSplitPicker(rightWindowID: UInt32, onDisplay displayID: UInt32) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         guard let leftID = pendingSplitLeft.removeValue(forKey: key),
               let display = showingDisplay(of: key), var group = groups[key] else { return false }
         guard group.setSplit(left: leftID, right: rightWindowID, ratio: SplitPair.defaultRatio) else {
@@ -305,8 +312,7 @@ final class DeskTabsController {
 
     /// Cancels a pending split picker and restores the left window to full width.
     private func cancelSplitPicker(onDisplay displayID: UInt32) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         guard pendingSplitLeft.removeValue(forKey: key) != nil,
               let display = showingDisplay(of: key) else { return false }
         apply(forcePlacement: true)
@@ -318,8 +324,7 @@ final class DeskTabsController {
 
     /// Toggles side-by-side split view for the active tab on `displayID`.
     private func toggleSplit(onDisplay displayID: UInt32) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         if pendingSplitLeft[key] != nil {
             return cancelSplitPicker(onDisplay: displayID)
         }
@@ -357,8 +362,7 @@ final class DeskTabsController {
 
     /// Applies a change that moves windows between panes or back to full width.
     private func rearrangeSplit(onDisplay displayID: UInt32, _ change: (inout TabStrip) -> Bool) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         guard let display = showingDisplay(of: key), var group = groups[key], change(&group) else { return false }
         groups[key] = group
         apply(forcePlacement: true)
@@ -370,8 +374,7 @@ final class DeskTabsController {
 
     /// Applies a change that only moves the divider of the active split.
     private func setSplitRatio(onDisplay displayID: UInt32, _ change: (inout TabStrip) -> Bool) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         guard let display = showingDisplay(of: key), var group = groups[key],
               group.activeSplit != nil, change(&group), let updated = group.activeSplit else { return false }
         groups[key] = group
@@ -397,8 +400,7 @@ final class DeskTabsController {
         let displays = ScreenModel.current()
         var changed = false
         for display in displays {
-            guard let space = Spaces.current(on: display.id) else { continue }
-            let key = GroupKey(space: space, display: display.id)
+            guard let key = currentKey(on: display.id) else { continue }
             guard var group = groups[key], let split = group.split, userMoved.isEmpty,
                   !fight.hasGivenUp(id: split.leftID), !fight.hasGivenUp(id: split.rightID),
                   let left = members[split.leftID].flatMap({ AX.frame(of: $0.window) }),
@@ -416,8 +418,7 @@ final class DeskTabsController {
 
     /// Live-resizes the active split pair on `displayID` as the user drags the split divider.
     private func dragSplit(onDisplay displayID: UInt32, ratio: CGFloat, finished: Bool) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         guard let display = showingDisplay(of: key), var group = groups[key],
               group.activeSplit != nil else {
             if finished { isResizingSplit = false }
@@ -573,7 +574,7 @@ final class DeskTabsController {
         let now = ProcessInfo.processInfo.systemUptime
         pendingAppLaunches.removeAll { $0.deadline < now }
 
-        let targetKey: GroupKey? = Spaces.current(on: displayID).map { GroupKey(space: $0, display: displayID) }
+        let targetKey = currentKey(on: displayID)
         var splitLeftID: UInt32?
         var pairsExistingWindow = false
         if case .splitRight(let explicitLeft, let newWindow) = mode, let key = targetKey {
@@ -731,8 +732,7 @@ final class DeskTabsController {
         let displays = ScreenModel.current()
         let pointer = CGEvent(source: nil)?.location ?? .zero
         guard let display = Displays.display(containing: pointer, in: displays) ?? displays.first,
-              let space = Spaces.current(on: display.id) else { return false }
-        let key = GroupKey(space: space, display: display.id)
+              let key = currentKey(on: display.id) else { return false }
         switch action {
         case .select(let side):
             return stepTab(toward: side, onDisplay: display.id, crossesDisplays: true)
@@ -754,8 +754,7 @@ final class DeskTabsController {
     /// Handles keyboard input when the DeskTabs tab bar itself is the active (key) window.
     @discardableResult
     func handleBarKey(_ action: TabBarKeyAction, onDisplay displayID: UInt32) -> Bool {
-        guard isOn, let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+        guard isOn, let key = currentKey(on: displayID) else { return false }
         guard let display = showingDisplay(of: key), var group = groups[key], !group.items.isEmpty else { return false }
         let activeID = group.activeID ?? group.items[0].id
         switch action {
@@ -813,8 +812,7 @@ final class DeskTabsController {
     private func stepTab(toward side: TabSide, onDisplay displayID: UInt32, crossesDisplays: Bool) -> Bool {
         let displays = ScreenModel.current()
         guard let display = displays.first(where: { $0.id == displayID }),
-              let space = Spaces.current(on: displayID) else { return false }
-        let key = GroupKey(space: space, display: displayID)
+              let key = currentKey(on: displayID) else { return false }
         if var group = groups[key] {
             let wasPendingPicker = pendingSplitLeft.removeValue(forKey: key) != nil
             let previousSplit = group.activeSplit
@@ -830,8 +828,7 @@ final class DeskTabsController {
         }
         guard crossesDisplays,
               let nextDisplay = Displays.adjacent(to: display, toward: side == .left ? .left : .right, in: displays),
-              let nextSpace = Spaces.current(on: nextDisplay.id),
-              let nextGroup = groups[GroupKey(space: nextSpace, display: nextDisplay.id)],
+              let nextGroup = currentKey(on: nextDisplay.id).flatMap({ groups[$0] }),
               let targetID = nextGroup.activeID ?? (side == .right ? nextGroup.items.first?.id : nextGroup.items.last?.id),
               let m = members[targetID] else { return false }
         Self.focusWindow(m.window)
@@ -857,8 +854,7 @@ final class DeskTabsController {
         guard crossesDisplays else { return false }
         let displays = ScreenModel.current()
         guard let nextDisplay = Displays.adjacent(to: display, toward: side == .left ? .left : .right, in: displays),
-              let nextSpace = Spaces.current(on: nextDisplay.id) else { return false }
-        let destKey = GroupKey(space: nextSpace, display: nextDisplay.id)
+              let destKey = currentKey(on: nextDisplay.id) else { return false }
         let insertAt = side == .right ? 0 : (groups[destKey]?.items.count ?? 0)
         guard moveIntoGroup(id, destKey, at: insertAt) else { return false }
         apply(forcePlacement: true)
@@ -979,8 +975,7 @@ final class DeskTabsController {
             case .resync: scheduleSync(); continue
             case .join(let otherDisplayID):
                 if let otherDisplay = displays.first(where: { $0.id == otherDisplayID }),
-                   let space = Spaces.current(on: otherDisplay.id),
-                   moveIntoGroup(id, GroupKey(space: space, display: otherDisplay.id), at: nil) {
+                   let otherKey = currentKey(on: otherDisplay.id), moveIntoGroup(id, otherKey, at: nil) {
                     needsApply = true
                 }
                 continue
@@ -1061,8 +1056,21 @@ final class DeskTabsController {
     }
 
     private func showingDisplay(of key: GroupKey, among displays: [Display] = ScreenModel.current()) -> Display? {
-        displays.first { $0.id == key.display && Spaces.current(on: $0.id) == key.space }
+        guard !isParked(key) else { return nil }
+        return displays.first { $0.id == key.display && Spaces.current(on: $0.id) == key.space }
     }
+
+    private func activeKey(at place: DesktopPlace) -> GroupKey {
+        GroupKey(place: place, desktop: desktops.list(at: place).activeID)
+    }
+
+    /// The group showing on a display right now.
+    private func currentKey(on displayID: UInt32) -> GroupKey? {
+        Spaces.current(on: displayID).map { activeKey(at: DesktopPlace(space: $0, display: displayID)) }
+    }
+
+    /// Whether the group's windows are out of sight because another desktop in the same place is showing.
+    private func isParked(_ key: GroupKey) -> Bool { activeKey(at: key.place) != key }
 
     private func sync(force: Bool = false) {
         syncScheduled = false
@@ -1106,8 +1114,8 @@ final class DeskTabsController {
                                                                      groupSpace: m.group.space, groupDisplay: m.group.display,
                                                                      arriving: false, displays: displays),
                        let otherDisplay = displays.first(where: { $0.id == otherID }),
-                       let otherSpace = Spaces.current(on: otherDisplay.id) {
-                        moveIntoGroup(id, GroupKey(space: otherSpace, display: otherDisplay.id), at: nil)
+                       let otherKey = currentKey(on: otherDisplay.id) {
+                        moveIntoGroup(id, otherKey, at: nil)
                     }
                 }
                 continue
@@ -1125,7 +1133,7 @@ final class DeskTabsController {
         for (id, w) in listed where members[id] == nil {
             guard let space = Spaces.space(of: w), let frame = AX.frame(of: w),
                   let display = Self.display(showing: space, for: frame, in: showing) else { continue }
-            var key = GroupKey(space: space, display: display.id)
+            var key = activeKey(at: DesktopPlace(space: space, display: display.id))
             if !pendingAppLaunches.isEmpty, let app = NSRunningApplication(processIdentifier: Self.pid(of: w)) {
                 let appBundleID = app.bundleIdentifier?.lowercased()
                 let appURL = app.bundleURL?.standardizedFileURL
@@ -1181,8 +1189,7 @@ final class DeskTabsController {
         }
 
         for display in displays {
-            guard let space = Spaces.current(on: display.id) else { continue }
-            let key = GroupKey(space: space, display: display.id)
+            guard let key = currentKey(on: display.id) else { continue }
             if let before = groupsBefore[key], let after = groups[key],
                let oldActive = before.activeID, after.index(of: oldActive) == nil,
                let newActive = after.activeID, let m = members[newActive] {
@@ -1207,8 +1214,7 @@ final class DeskTabsController {
         var placements: [WindowPlacement] = []
         var moved: [(id: UInt32, target: CGRect)] = []
         for display in displays {
-            guard let space = Spaces.current(on: display.id) else { continue }
-            let key = GroupKey(space: space, display: display.id)
+            guard let key = currentKey(on: display.id) else { continue }
             guard let group = groups[key], !group.items.isEmpty else { continue }
             let split = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
             for item in group.items {
@@ -1387,8 +1393,7 @@ final class DeskTabsController {
         guard canReadDesktop() else { return }
         var result: [UInt32: TabBarDisplayState] = [:]
         for display in displays {
-            guard let space = Spaces.current(on: display.id) else { continue }
-            let key = GroupKey(space: space, display: display.id)
+            guard let key = currentKey(on: display.id) else { continue }
             guard let group = groups[key], !group.items.isEmpty else { continue }
             let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
             guard let parentFrame = barSplit.parentFrame, let barFrame = barSplit.barFrame else { continue }

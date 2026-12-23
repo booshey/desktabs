@@ -21,13 +21,22 @@ enum Spaces {
 
     /// The desktop showing on `display`.
     static func current(on display: CGDirectDisplayID) -> UInt64? {
+        (currentEntry(on: display)?.space["ManagedSpaceID"] as? NSNumber)?.uint64Value
+    }
+
+    /// Identifies the desktop showing on `display` across restarts, unlike its number.
+    static func storageKey(on display: CGDirectDisplayID) -> String? {
+        guard let entry = currentEntry(on: display), let space = entry.space["uuid"] as? String else { return nil }
+        return "\(entry.displayUUID)/\(space)"
+    }
+
+    private static func currentEntry(on display: CGDirectDisplayID) -> (displayUUID: String, space: [String: Any])? {
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue(),
               let id = CFUUIDCreateString(nil, uuid) as String? else { return nil }
         let displays = managedDisplaySpaces(mainConnection()).takeRetainedValue() as? [[String: Any]] ?? []
         guard let index = SpaceEntries.index(forDisplay: id, in: displays.map { $0["Display Identifier"] as? String ?? "" }),
-              let current = ((displays[index]["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? NSNumber)?.uint64Value
-        else { return nil }
-        return current
+              let space = displays[index]["Current Space"] as? [String: Any] else { return nil }
+        return (id, space)
     }
 
     /// The desktop a window is on; nil when it's minimized, hidden, or on several.
