@@ -40,6 +40,21 @@ final class WindowController {
         return moved
     }
 
+    static let slideTimeout: Float = 0.05
+
+    func prepareToSlide(_ window: AXUIElement) {
+        suspendEnhancedUI(for: [window])
+        if !enhancedUI.isIdle { scheduleEnhancedUIRestore() }
+        AXUIElementSetMessagingTimeout(window, Self.slideTimeout)
+    }
+
+    /// Takes a window one step along a slide. Returns false when the app is too slow to keep up.
+    func slide(_ window: AXUIElement, to frame: CGRect, resizes: Bool) -> Bool {
+        let began = ProcessInfo.processInfo.systemUptime
+        guard setPosition(frame.origin, of: window), !resizes || setSize(frame.size, of: window) else { return false }
+        return ProcessInfo.processInfo.systemUptime - began < TimeInterval(Self.slideTimeout)
+    }
+
     /// Places a batch of windows immediately (size → position → size) and runs `completion`.
     func applyGroup(_ placements: [WindowPlacement], completion: (() -> Void)? = nil) {
         sizeFailures = []

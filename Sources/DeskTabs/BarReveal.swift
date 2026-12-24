@@ -1,10 +1,10 @@
 import AppKit
 import DeskTabsCore
 
-/// Decides when the tab bar shows over a full-screen window: it opens at the screen edge and closes once the pointer
+/// Decides when a hidden tab bar shows: it opens at the screen edge and closes once the pointer
 /// has left it.
 @MainActor
-final class FullScreenReveal {
+final class BarReveal {
     struct Target: Equatable {
         /// All in AX coordinates.
         let display: CGRect
@@ -23,8 +23,9 @@ final class FullScreenReveal {
 
     func isShown(_ displayID: UInt32) -> Bool { shown.contains(displayID) }
 
-    /// The displays showing a full-screen window. The pointer is only followed while there are any.
+    /// The displays whose bar is hidden until the pointer calls for it. The pointer is only followed while there are any.
     func watch(_ targets: [UInt32: Target]) {
+        let changed = targets != self.targets
         self.targets = targets
         shown.formIntersection(targets.keys)
         for id in Array(pending.keys) where targets[id] == nil { pending.removeValue(forKey: id)?.cancel() }
@@ -41,6 +42,17 @@ final class FullScreenReveal {
             }
             monitors = [global, local].compactMap { $0 }
         }
+        // A bar that moved or started hiding may no longer be under the pointer.
+        if changed { pointerMoved() }
+    }
+
+    /// Takes on a bar that is in view already, so it hides once the pointer has left it. Call before `watch`.
+    func adopt(_ displayID: UInt32) { shown.insert(displayID) }
+
+    /// Starts over with a hidden bar, for a display whose bar was replaced.
+    func reset(_ displayID: UInt32) {
+        shown.remove(displayID)
+        pending.removeValue(forKey: displayID)?.cancel()
     }
 
     /// Shows a display's bar without the pointer, for a shortcut that needs it.

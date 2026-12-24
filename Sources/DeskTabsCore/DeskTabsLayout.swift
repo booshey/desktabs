@@ -456,13 +456,22 @@ public enum TabBarLayout {
 
     /// Splits `visibleFrame` into a padded Liquid Glass parent frame, a seamless floating tab strip inside it,
     /// and the inner `contentFrame` where wrapped windows sit with minimal glass padding on all sides.
+    /// A bar that hides itself takes no room, so there is no `barFrame` and windows fill the parent frame.
     public static func split(visibleFrame: CGRect, position: TabBarPosition,
                              barHeight: CGFloat = defaultBarHeight,
                              sidebarWidth: CGFloat = defaultSidebarWidth,
                              outerMargin: CGFloat = outerMargin,
                              contentPadding: CGFloat = contentPadding,
+                             barAutoHides: Bool = false,
                              hasWindows: Bool) -> TabBarGeometry {
         let parent = visibleFrame.insetBy(dx: outerMargin, dy: outerMargin)
+        if barAutoHides {
+            let content = parent.insetBy(dx: contentPadding, dy: contentPadding)
+            guard hasWindows, content.height >= minimumContentHeight, content.width >= 200 else {
+                return TabBarGeometry(parentFrame: nil, barFrame: nil, contentFrame: visibleFrame)
+            }
+            return TabBarGeometry(parentFrame: parent, barFrame: nil, contentFrame: content)
+        }
         switch position {
         case .top, .bottom:
             let innerHeight = parent.height - barHeight - contentPadding
