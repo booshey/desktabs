@@ -12,6 +12,8 @@ struct TabBarItemState {
     let hasBadge: Bool
     let isActive: Bool
     let isPinned: Bool
+    /// Its window is in macOS full screen, so it can't be split or moved.
+    let isFullScreen: Bool
     let splitPane: SplitPane?
     let isSplitActive: Bool
 
@@ -36,6 +38,8 @@ struct TabBarSplitPickerState {
 /// Snapshot of one display's DeskTabs group.
 struct TabBarDisplayState {
     let display: Display
+    /// The display is showing a full-screen window, so the bar floats over it and only shows at the screen edge.
+    let isFullScreen: Bool
     let position: TabBarPosition
     let parentFrame: CGRect       // AX coordinates of the Liquid Glass parent window
     let barFrame: CGRect          // AX coordinates of the floating tab strip band inside parentFrame
@@ -101,8 +105,15 @@ final class TabBarController {
     private var hidePreviewWork: DispatchWorkItem?
     private var isDragging = false
     private var isContextMenuOpen = false
+    private let reveal = FullScreenReveal()
 
     init() {
+        reveal.isHeld = { [weak self] displayID in
+            guard let self else { return false }
+            return self.isDragging || self.isContextMenuOpen || self.appPickerDisplayID == displayID
+                || self.panels[displayID]?.isKeyWindow == true
+        }
+        reveal.onChange = { [weak self] displayID, isShown in self?.setBarShown(isShown, onDisplay: displayID) }
         appPickerPanel.onSelectApp = { [weak self] app, mode in
             guard let self, let displayID = self.appPickerDisplayID else { return }
             self.appPickerDisplayID = nil
@@ -129,7 +140,11 @@ final class TabBarController {
     }
 
     func update(displays: [UInt32: TabBarDisplayState]) {
+        for (id, state) in displays where states[id].map({ $0.isFullScreen != state.isFullScreen }) == true { removeBar(id) }
         states = displays
+        reveal.watch(displays.compactMapValues {
+            $0.isFullScreen ? .init(display: $0.display.frame, position: $0.position, barFrame: $0.barFrame) : nil
+        })
         let activeDisplayIDs = Set(displays.keys)
         let activeWindowIDs = Set(displays.values.flatMap { $0.items.map(\.id) })
 
@@ -157,6 +172,10 @@ final class TabBarController {
         guard let primaryHeight = NSScreen.screens.first?.frame.height else { return }
         for (displayID, state) in displays {
             let anchorID = state.backdropAnchorWindowID ?? state.items.first(where: \.isActive)?.id
+            if state.isFullScreen {
+                updateFullScreenBar(state, displayID: displayID, primaryHeight: primaryHeight)
+                continue
+            }
             let backdrop = backdrops[displayID] ?? makeBackdrop(for: displayID)
             backdrop.apply(parentFrameAX: state.parentFrame, activeWindowID: anchorID, primaryHeight: primaryHeight)
             backdrop.showEmptyMessage(for: state.items.isEmpty ? state.desktops.first(where: \.isActive)?.name : nil,
@@ -221,7 +240,68 @@ final class TabBarController {
         for picker in pickers.values { picker.orderOut(nil) }
         pickers.removeAll()
         states.removeAll()
+        reveal.watch([:])
         previews.clear()
+    }
+
+    // MARK: - Bar over full-screen windows
+
+    private func removeBar(_ displayID: UInt32) {
+        backdrops.removeValue(forKey: displayID)?.orderOut(nil)
+        if let panel = panels.removeValue(forKey: displayID) {
+            panel.cancelDragIfNeeded()
+            panel.orderOut(nil)
+        }
+        if hovered?.displayID == displayID { dismissPreview(animated: false) }
+    }
+
+    /// Keeps the bar's contents current whether or not it is showing.
+    private func updateFullScreenBar(_ state: TabBarDisplayState, displayID: UInt32, primaryHeight: CGFloat) {
+        dividers.removeValue(forKey: displayID)?.orderOut(nil)
+        pickers.removeValue(forKey: displayID)?.orderOut(nil)
+        let backdrop = backdrops[displayID] ?? makeBackdrop(for: displayID)
+        backdrop.floatsOverFullScreen = true
+        backdrop.apply(parentFrameAX: state.barFrame, activeWindowID: nil, primaryHeight: primaryHeight)
+        let panel = panels[displayID] ?? makePanel(for: displayID)
+        panel.accentColor = accentColor
+        panel.apply(state: state, primaryHeight: primaryHeight)
+    }
+
+    private func setBarShown(_ isShown: Bool, onDisplay displayID: UInt32) {
+        guard let state = states[displayID], state.isFullScreen, let backdrop = backdrops[displayID],
+              let panel = panels[displayID], let primaryHeight = NSScreen.screens.first?.frame.height else { return }
+        let resting = cocoaRect(fromAX: state.barFrame, primaryHeight: primaryHeight)
+        let slide: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 16
+        let away = switch state.position {
+        case .top: resting.offsetBy(dx: 0, dy: slide)
+        case .bottom: resting.offsetBy(dx: 0, dy: -slide)
+        case .left: resting.offsetBy(dx: -slide, dy: 0)
+        case .right: resting.offsetBy(dx: slide, dy: 0)
+        }
+        let windows: [NSPanel] = [backdrop, panel]
+        if isShown {
+            for window in windows where !window.isVisible {
+                window.alphaValue = 0
+                window.setFrame(away, display: true)
+            }
+            for window in windows { window.orderFrontRegardless() }
+        } else {
+            dismissPreview(animated: false)
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = isShown ? 0.18 : 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: isShown ? .easeOut : .easeIn)
+            for window in windows {
+                window.animator().alphaValue = isShown ? 1 : 0
+                window.animator().setFrame(isShown ? resting : away, display: true)
+            }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                // It may have been called back, or replaced, while it was leaving.
+                guard !isShown, let self, !self.reveal.isShown(displayID) || self.panels[displayID] !== panel else { return }
+                for window in windows { window.orderOut(nil) }
+            }
+        })
     }
 
     // MARK: - Panel creation
@@ -349,6 +429,7 @@ final class TabBarController {
     // MARK: - New-tab app picker & quick switcher orchestration
 
     func openAppPicker(onDisplay displayID: UInt32) {
+        reveal.show(displayID)
         guard let anchor = panels[displayID]?.newTabAnchorAX else { return }
         toggleAppPicker(onDisplay: displayID, anchorAX: anchor)
     }
@@ -503,6 +584,10 @@ private final class DeskTabsBackdropPanel: NSPanel {
 
     private let surfaceView: NSView
     private var activeWindowID: UInt32?
+    /// Backs only the tab bar, above a full-screen window, and is shown and hidden along with it.
+    var floatsOverFullScreen = false {
+        didSet { level = floatsOverFullScreen ? .floating : .normal }
+    }
     private var reorderWork: DispatchWorkItem?
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyHint = NSTextField(labelWithString: "Press + to open an app")
@@ -599,6 +684,7 @@ private final class DeskTabsBackdropPanel: NSPanel {
     }
 
     private func orderBehindActive() {
+        guard !floatsOverFullScreen else { return }
         if !isVisible { orderBack(nil) }
         if let activeWindowID {
             order(.below, relativeTo: Int(activeWindowID))
@@ -793,7 +879,8 @@ private final class DeskTabsBarPanel: NSPanel {
         let ids = state.items.map(\.id)
         let pinnedIDs = Set(state.items.filter(\.isPinned).map(\.id))
         currentPinnedIDs = pinnedIDs
-        let canSplit = ids.count >= 2
+        let splittable = state.isFullScreen ? 0 : state.items.count { !$0.isFullScreen }
+        let canSplit = splittable >= 2 && !state.items.contains { $0.isActive && $0.isFullScreen }
         let trailingSize: CGFloat = isVertical
             ? TabBarLayout.verticalFooterHeight
             : TabBarLayout.newTabButtonWidth + TabBarLayout.splitButtonWidth
@@ -801,7 +888,9 @@ private final class DeskTabsBarPanel: NSPanel {
                                 here: state.moveDestinationsHere, elsewhere: state.otherDisplays)
         desktopButton.frame = TabBarLayout.switcherFrame(in: state.barFrame.size, position: state.position,
                                                          idealWidth: desktopButton.idealWidth)
-        let leadingSize = TabBarLayout.leadingAccessoryLength(switcherFrame: desktopButton.frame, position: state.position)
+        desktopButton.isHidden = state.isFullScreen
+        let leadingSize = state.isFullScreen ? 0
+            : TabBarLayout.leadingAccessoryLength(switcherFrame: desktopButton.frame, position: state.position)
         let computed = TabBarLayout.compute(ids: ids, in: state.barFrame, position: state.position,
                                             trailingAccessoryLength: trailingSize + leadingSize,
                                             pinnedIDs: pinnedIDs)
@@ -848,7 +937,8 @@ private final class DeskTabsBarPanel: NSPanel {
         splitButton.accentColor = accentColor
         splitButton.isEnabled = canSplit
         splitButton.isOn = state.split?.isActive == true || state.splitPicker != nil
-        splitButton.toolTip = !canSplit ? "Open a second window to use Split View"
+        splitButton.toolTip = !canSplit && ids.count >= 2 ? "Exit full screen to use Split View"
+            : !canSplit ? "Open a second window to use Split View"
             : splitButton.isOn ? "Exit Split View" : "Split View Side by Side"
 
         let itemByID = Dictionary(uniqueKeysWithValues: state.items.map { ($0.id, $0) })
@@ -866,7 +956,8 @@ private final class DeskTabsBarPanel: NSPanel {
             let tab = tabs[item.id] ?? makeTab(for: item.id)
             tab.accentColor = accentColor
             tab.isBarKey = isKeyWindow
-            tab.canSplit = canSplit
+            tab.canSplit = canSplit && !item.isFullScreen
+            tab.canMove = !state.isFullScreen && !item.isFullScreen
             tab.isVertical = isVertical
             tab.moveDestinationsHere = state.moveDestinationsHere
             tab.moveDestinationsElsewhere = state.otherDisplays
@@ -1019,6 +1110,7 @@ private final class DeskTabsBarPanel: NSPanel {
         for item in d.restingFrames {
             tabs[item.id]?.frame = item.frame
         }
+        onDragEnded?(d.windowID, nil)
     }
 
     private func makeTab(for windowID: UInt32) -> DeskTabsTabView {
@@ -1214,6 +1306,8 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
     var accentColor: NSColor = .systemBlue { didSet { updateAppearance() } }
     var isBarKey: Bool = false { didSet { if isBarKey != oldValue { updateAppearance() } } }
     var canSplit: Bool = false
+    /// False over a full-screen window and for its own tab.
+    var canMove = true
     var moveDestinationsHere: TabMoveDestinations?
     var moveDestinationsElsewhere: [TabMoveDestinations] = []
     var suggestedDesktopName = ""
@@ -1685,7 +1779,12 @@ private final class DeskTabsTabView: NSView, NSMenuDelegate {
         pinItem.target = self
         menu.addItem(pinItem)
         let moveItem = NSMenuItem(title: "Move to Desktop", action: nil, keyEquivalent: "")
-        moveItem.submenu = makeMoveMenu()
+        if canMove {
+            moveItem.submenu = makeMoveMenu()
+        } else {
+            moveItem.title = "Move to Desktop (Exit Full Screen First)"
+            moveItem.isEnabled = false
+        }
         menu.addItem(moveItem)
         menu.addItem(.separator())
 
