@@ -276,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         let host = NSHostingController(rootView: SettingsView(settings: settings, diagnostics: diagnostics, updater: updater))
-        let window = NSWindow(contentViewController: host)
+        let window = AboveTabBarWindow(contentViewController: host)
         window.title = "DeskTabs Settings"
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false

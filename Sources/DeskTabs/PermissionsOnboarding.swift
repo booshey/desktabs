@@ -75,7 +75,7 @@ final class PermissionsOnboardingWindowController: NSObject, NSWindowDelegate {
             }
         )
         let host = NSHostingController(rootView: view)
-        let window = NSWindow(contentViewController: host)
+        let window = AboveTabBarWindow(contentViewController: host)
         window.title = "DeskTabs Setup"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
