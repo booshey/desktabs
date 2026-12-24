@@ -12,6 +12,9 @@
 	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Tanner Bushue. MIT License.</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><true/>
+	<key>SUFeedURL</key><string>https://github.com/booshey/desktabs/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>yKAHtdWIf3yd5014132VtT0jfdG0SwBfBEh4F+IfdEY=</string>
+	<key>SUEnableAutomaticChecks</key><true/>
 	<key>NSScreenCaptureUsageDescription</key><string>DeskTabs uses Screen Recording to show live window previews when hovering over tabs.</string>
 </dict>
 </plist>

@@ -11,9 +11,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TAG="${1:-$(git describe --tags --exact-match 2>/dev/null || true)}"
-# The app has to be able to compare this with its own version (see ReleaseVersion.swift).
+# A suffix marks a prerelease (see bundle.sh and release.yml).
 if [[ ! "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,2}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
   echo "error: \"$TAG\" is not a release tag; use one like v0.2.0 or v0.2.0-beta.1" >&2
+  exit 1
+fi
+
+# Without the key, the released app couldn't update itself, and everyone would have to download the next one by hand.
+if ! /usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" Resources/Info.plist >/dev/null 2>&1; then
+  echo "error: Resources/Info.plist has no SUPublicEDKey (see \"Update signing key\" in RELEASING.md)" >&2
   exit 1
 fi
 

@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let feedback = Feedback()
     private let tabBar = TabBarController()
     private let multitouchWatcher = MultitouchDeviceWatcher()
-    private let updateChecker = UpdateChecker()
+    private let updater = Updater()
 
     private var controller: DeskTabsController?
     private var tap: EventTapService?
@@ -44,11 +44,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(NSMenuItem(title: "Quit DeskTabs", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
         statusItem.menu = menu
-        updateChecker.onCheckingChanged = { [weak self] in
-            guard let self else { return }
-            updateItem.title = updateChecker.isChecking ? "Checking for Updates…" : "Check for Updates…"
-            updateItem.menu?.update()
-        }
 
         updateMenuState()
 
@@ -245,7 +240,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: - Menu actions
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem !== updateItem || !updateChecker.isChecking
+        guard menuItem === updateItem else { return true }
+        updateItem.title = updater.menuTitle
+        return updater.canCheckForUpdates
     }
 
     @objc private func grantAccessibility() {
@@ -269,7 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func checkForUpdates() {
-        updateChecker.checkForUpdates()
+        updater.checkForUpdates()
     }
 
     @objc private func openSettings() {
@@ -278,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let host = NSHostingController(rootView: SettingsView(settings: settings, diagnostics: diagnostics))
+        let host = NSHostingController(rootView: SettingsView(settings: settings, diagnostics: diagnostics, updater: updater))
         let window = NSWindow(contentViewController: host)
         window.title = "DeskTabs Settings"
         window.styleMask = [.titled, .closable, .miniaturizable]
