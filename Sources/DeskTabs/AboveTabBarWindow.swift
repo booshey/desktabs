@@ -20,6 +20,8 @@ final class AboveTabBarWindow: NSWindow {
     }
 
     private func raise() {
+        // Otherwise macOS leaves a raised window out of Mission Control and window cycling.
+        collectionBehavior = [.managed, .participatesInCycle]
         level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
     }
 }
