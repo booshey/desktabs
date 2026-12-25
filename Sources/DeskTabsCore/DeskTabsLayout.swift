@@ -834,6 +834,14 @@ public enum TabBarLayout {
         return CGSize(width: min(w, maxSize.width), height: min(h, maxSize.height))
     }
 
+    /// Where a window goes that is clearly smaller than its pane, or nil when it fills it.
+    public static func centeredFrame(ofUndersized size: CGSize, in pane: CGRect) -> CGRect? {
+        guard size.width < pane.width - 8 || size.height < pane.height - 8 else { return nil }
+        return CGRect(x: (pane.minX + max(0, pane.width - size.width) / 2).rounded(),
+                      y: (pane.minY + max(0, pane.height - size.height) / 2).rounded(),
+                      width: size.width, height: size.height)
+    }
+
     /// True when two rects match within `frameTolerance` on origin and size.
     public static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= frameTolerance && abs(a.minY - b.minY) <= frameTolerance

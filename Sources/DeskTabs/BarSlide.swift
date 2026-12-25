@@ -6,6 +6,8 @@ struct WindowSlide {
     let move: (CGFloat) -> Void
     /// Settles them in their final frames.
     let finish: () -> Void
+    /// Where the split picker goes at a fraction of the way, when it is open.
+    let pickerFrame: ((CGFloat) -> CGRect)?
 }
 
 /// Runs one slide on the main thread. Progress follows the clock, so an app that is slow to move skips steps

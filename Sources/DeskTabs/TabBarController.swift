@@ -77,8 +77,8 @@ final class TabBarController {
     var onToggleAutoHide: (() -> Void)?
     /// Whether the setting is on, for the bar's menu.
     var barAutoHides = false
-    /// Starts the windows' share of a hiding bar coming into view or leaving on a desktop.
-    var slideWindows: ((Bool, UInt32) -> WindowSlide?)?
+    /// Starts the windows' share of a hiding bar coming into view or leaving on a desktop, given how much of it shows.
+    var slideWindows: ((_ isShown: Bool, _ shown: CGFloat, _ displayID: UInt32) -> WindowSlide?)?
     var onSplitCommand: ((SplitCommand, UInt32) -> Void)?
     var onOpenApp: ((URL, AppLaunchMode, UInt32) -> Void)?
     var onTogglePin: ((UInt32, UInt32) -> Void)?
@@ -122,7 +122,7 @@ final class TabBarController {
         reveal.isHeld = { [weak self] displayID in
             guard let self else { return false }
             return self.isDragging || self.isContextMenuOpen || self.appPickerDisplayID == displayID
-                || self.panels[displayID]?.isKeyWindow == true
+                || self.panels[displayID]?.isKeyWindow == true || self.dividers[displayID]?.isDragging == true
         }
         reveal.onChange = { [weak self] displayID, isShown in self?.setBarShown(isShown, onDisplay: displayID) }
         appPickerPanel.onSelectApp = { [weak self] app, mode in
@@ -226,7 +226,9 @@ final class TabBarController {
             if let pickerState = state.splitPicker {
                 let picker = pickers[displayID] ?? makePicker(for: displayID)
                 picker.accentColor = accentColor
-                picker.apply(state: pickerState, primaryHeight: primaryHeight)
+                // During a slide it moves with the windows, whose end this already describes.
+                picker.apply(state: pickerState, primaryHeight: primaryHeight,
+                             keepsFrame: slides[displayID] != nil && picker.isVisible)
                 if !picker.isVisible { picker.orderFrontRegardless() }
             } else if let picker = pickers.removeValue(forKey: displayID) {
                 picker.orderOut(nil)
@@ -350,10 +352,14 @@ final class TabBarController {
         panel.slide(to: start)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
-        let windows = slideWindows?(isShown, displayID)
-        slides[displayID] = BarSlide(from: start, showing: isShown, step: { done, shown in
+        let windows = slideWindows?(isShown, start, displayID)
+        let primaryHeight = NSScreen.screens.first?.frame.height
+        slides[displayID] = BarSlide(from: start, showing: isShown, step: { [weak self] done, shown in
             windows?.move(done)
             panel.slide(to: shown)
+            if let pickerFrame = windows?.pickerFrame, let primaryHeight {
+                self?.pickers[displayID]?.place(at: pickerFrame(done), primaryHeight: primaryHeight)
+            }
         }, completion: { [weak self] in
             guard let self else { return }
             self.slides[displayID] = nil
@@ -368,7 +374,7 @@ final class TabBarController {
     /// For Reduce Motion: windows go straight to their new frames and the bar fades.
     private func fadeBar(_ isShown: Bool, panel: DeskTabsBarPanel, onDisplay displayID: UInt32) {
         if isShown {
-            slideWindows?(true, displayID)?.finish()
+            slideWindows?(true, 0, displayID)?.finish()
             if !panel.isVisible { panel.alphaValue = 0 }
             panel.orderFrontRegardless()
         }
@@ -379,7 +385,7 @@ final class TabBarController {
             MainActor.assumeIsolated {
                 guard !isShown, let self, !self.reveal.isShown(displayID), self.panels[displayID] === panel else { return }
                 panel.orderOut(nil)
-                self.slideWindows?(false, displayID)?.finish()
+                self.slideWindows?(false, 1, displayID)?.finish()
             }
         })
     }
@@ -2048,6 +2054,8 @@ private final class DeskTabsSplitDividerPanel: NSPanel {
     }
 
     private static let hitWidth: CGFloat = 14
+    var isDragging: Bool { dividerView.isDragging }
+
     private let dividerView = DeskTabsSplitDividerView()
     private var contentFrameAX: CGRect = .zero
     private var primaryHeight: CGFloat = 0
@@ -2282,13 +2290,17 @@ private final class DeskTabsSplitPickerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    func apply(state: TabBarSplitPickerState, primaryHeight: CGFloat) {
-        let targetCocoa = cocoaRect(fromAX: state.pickerFrame, primaryHeight: primaryHeight)
+    func apply(state: TabBarSplitPickerState, primaryHeight: CGFloat, keepsFrame: Bool) {
+        if !keepsFrame { place(at: state.pickerFrame, primaryHeight: primaryHeight) }
+        pickerView.configure(candidates: state.candidates)
+    }
+
+    func place(at frameAX: CGRect, primaryHeight: CGFloat) {
+        let targetCocoa = cocoaRect(fromAX: frameAX, primaryHeight: primaryHeight)
         if frame != targetCocoa {
             setFrame(targetCocoa, display: true)
         }
         pickerView.frame = CGRect(origin: .zero, size: targetCocoa.size)
-        pickerView.configure(candidates: state.candidates)
     }
 
     override func keyDown(with event: NSEvent) {

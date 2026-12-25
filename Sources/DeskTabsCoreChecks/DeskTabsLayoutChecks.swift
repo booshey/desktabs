@@ -66,6 +66,10 @@ func runDeskTabsLayoutChecks() {
     }
     checkEqual(TabBarLayout.split(visibleFrame: visible, position: .top, barAutoHides: true, hasWindows: false).parentFrame, nil,
                "a hiding bar leaves no frame without windows")
+    let pane = CGRect(x: 4, y: 40, width: 1000, height: 900)
+    checkEqual(TabBarLayout.centeredFrame(ofUndersized: CGSize(width: 1000, height: 892), in: pane), nil, "a window 8pt short counts as filling its pane")
+    checkEqual(TabBarLayout.centeredFrame(ofUndersized: CGSize(width: 1000, height: 880), in: pane), CGRect(x: 4, y: 50, width: 1000, height: 880), "a shorter window is centered in its pane")
+    checkEqual(TabBarLayout.centeredFrame(ofUndersized: CGSize(width: 1200, height: 500), in: pane), CGRect(x: 4, y: 240, width: 1200, height: 500), "a window wider than its pane keeps to the pane's left edge")
     checkEqual(TabBarLayout.splitGap, 4, "splitGap is reduced to 4pt")
 
     // TabBarLayout.compute: left-aligned tabs, shrinking then scrolling on overflow

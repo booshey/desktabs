@@ -121,8 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         tabBar.onSetBarPosition = { [settings] in settings.barPosition = $0 }
         tabBar.onToggleAutoHide = { [settings] in settings.barAutoHides.toggle() }
-        tabBar.slideWindows = { [weak ctrl] isRevealed, displayID in
-            ctrl?.slideWindows(barRevealed: isRevealed, onDisplay: displayID)
+        tabBar.slideWindows = { [weak ctrl] isRevealed, shown, displayID in
+            ctrl?.slideWindows(barRevealed: isRevealed, from: shown, onDisplay: displayID)
         }
 
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in

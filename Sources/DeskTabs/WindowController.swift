@@ -55,6 +55,31 @@ final class WindowController {
         return ProcessInfo.processInfo.systemUptime - began < TimeInterval(Self.slideTimeout)
     }
 
+    /// The same for a window that may not fill its pane: it is offered the pane's size and centered at the size it takes.
+    /// With `settles`, `isSettled` tells whether that is the final size. Returns nil when the app is too slow to keep up.
+    func slideCentered(_ window: AXUIElement, in pane: CGRect, resizes: Bool, settles: Bool) -> (frame: CGRect, isSettled: Bool)? {
+        let began = ProcessInfo.processInfo.systemUptime
+        func isSlow() -> Bool { ProcessInfo.processInfo.systemUptime - began >= TimeInterval(Self.slideTimeout) }
+        func center() -> CGRect? {
+            guard let frame = AX.frame(of: window) else { return nil }
+            let origin = TabBarLayout.centeredFrame(ofUndersized: frame.size, in: pane)?.origin ?? pane.origin
+            if frame.origin != origin, !setPosition(origin, of: window) { return nil }
+            return CGRect(origin: origin, size: frame.size)
+        }
+        // Moving first leaves room to grow, which macOS cuts short at the screen edge.
+        guard var frame = center(), !isSlow() else { return nil }
+        guard resizes else { return (frame, false) }
+        // Fixed-size windows refuse this, which is fine.
+        setSize(pane.size, of: window)
+        guard !isSlow(), let resized = center() else { return nil }
+        frame = resized
+        guard settles else { return (frame, false) }
+        // Growing may have been cut short before the window was centered. A size that holds now is the app's choice.
+        setSize(pane.size, of: window)
+        guard !isSlow(), let last = AX.frame(of: window) else { return nil }
+        return (last, TabBarLayout.framesMatch(last, frame))
+    }
+
     /// Places a batch of windows immediately (size → position → size) and runs `completion`.
     func applyGroup(_ placements: [WindowPlacement], completion: (() -> Void)? = nil) {
         sizeFailures = []
