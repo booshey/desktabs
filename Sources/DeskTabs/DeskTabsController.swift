@@ -72,6 +72,7 @@ final class DeskTabsController {
 
     private let windows: WindowController
     private let barPosition: () -> TabBarPosition
+    private let barAutoHides: () -> Bool
     private let feedback: Feedback
     private let watcher = WindowWatcher()
     private let desktops = DesktopStore()
@@ -96,6 +97,9 @@ final class DeskTabsController {
     private var syncScheduled = false
     private var lastShowing: Set<UInt64> = []
     private var appliedBarPosition: TabBarPosition?
+    private var appliedBarAutoHides = false
+    /// Displays whose hiding bar is in view, with their windows making room for it.
+    private var revealedBars: Set<UInt32> = []
 
     private var unsettled: Set<UInt32> = []
     private var userMoved: Set<UInt32> = []
@@ -157,9 +161,11 @@ final class DeskTabsController {
     /// Emitted when macOS refuses to open an app the user picked.
     var onLaunchFailed: ((LaunchFailure) -> Void)?
 
-    init(windows: WindowController, barPosition: @escaping () -> TabBarPosition, feedback: Feedback) {
+    init(windows: WindowController, barPosition: @escaping () -> TabBarPosition,
+         barAutoHides: @escaping () -> Bool, feedback: Feedback) {
         self.windows = windows
         self.barPosition = barPosition
+        self.barAutoHides = barAutoHides
         self.feedback = feedback
         watcher.onEvent = { [weak self] event in self?.handle(event) }
         badgeMonitor.onChange = { [weak self] in
@@ -201,6 +207,7 @@ final class DeskTabsController {
             arriving = [:]
             lastShowing = []
             appliedBarPosition = nil
+            revealedBars = []
             onBarUpdate?([:])
         }
     }
@@ -210,13 +217,86 @@ final class DeskTabsController {
         if isKey { barKeyDisplay = displayID } else if barKeyDisplay == displayID { barKeyDisplay = nil }
     }
 
+    /// A hiding bar is coming into view or leaving. Only the windows in sight move; the rest follow when they're shown.
+    /// Windows move and resize a little at a time, as if their edge were dragged, and as often as their app keeps up with.
+    /// `shown` is how much of the bar is in view already, 0 to 1, for a slide that turns another one around.
+    func slideWindows(barRevealed isRevealed: Bool, from shown: CGFloat, onDisplay displayID: UInt32) -> WindowSlide? {
+        guard isOn, barAutoHides(), isRevealed != revealedBars.contains(displayID), canReadDesktop(),
+              fullScreenMember(on: displayID) == nil, let key = currentKey(on: displayID), let group = groups[key],
+              let display = ScreenModel.current().first(where: { $0.id == displayID }) else { return nil }
+        let opposite = layout(of: display).contentFrame
+        if isRevealed { revealedBars.insert(displayID) } else { revealedBars.remove(displayID) }
+        let after = layout(of: display).contentFrame
+        let before = Self.interpolate(opposite, after, isRevealed ? shown : 1 - shown)
+        let inSight = Set([group.activeID, group.activeSplit?.leftID, group.activeSplit?.rightID, pendingSplitLeft[key]].compactMap { $0 })
+            .filter { members[$0]?.fullScreen == nil && !fight.hasGivenUp(id: $0) }
+
+        // A window that doesn't fill its pane, such as a terminal that resizes by whole lines, stays centered in it.
+        var paths: [(id: UInt32, window: AXUIElement, from: CGRect, to: CGRect, isCentered: Bool)] = []
+        for id in inSight {
+            guard let window = members[id]?.window, let frame = AX.frame(of: window) else { continue }
+            // Apps that settle on the new size late aren't fighting over it. A nil `lastSet` keeps the move watcher out.
+            fight.userTouched(id: id)
+            members[id]?.lastSet = nil
+            members[id]?.fittedIn = nil
+            let old = targetFrame(for: id, in: key, group: group, contentFrame: before)
+            let target = targetFrame(for: id, in: key, group: group, contentFrame: after)
+            let isCentered = frame.width < old.width - TabBarLayout.frameTolerance || frame.height < old.height - TabBarLayout.frameTolerance
+            paths.append((id, window, isCentered ? old : frame, target, isCentered))
+            windows.prepareToSlide(window)
+        }
+        var slow: Set<Int> = []
+        var nextResize: [Int: TimeInterval] = [:]
+        var settled: Set<UInt32> = []
+        return WindowSlide(move: { [weak self] done in
+            // Switching desktops or moving a tab away ends its window's part in this.
+            guard let self, self.currentKey(on: displayID) == key else { return }
+            for (i, path) in paths.enumerated() where path.from != path.to && !slow.contains(i) && self.members[path.id]?.group == key {
+                let began = ProcessInfo.processInfo.systemUptime
+                let resizes = path.from.size != path.to.size && (began >= nextResize[i] ?? 0 || (path.isCentered && done >= 1))
+                if path.isCentered {
+                    guard let step = self.windows.slideCentered(path.window, in: Self.interpolate(path.from, path.to, done),
+                                                                resizes: resizes, settles: done >= 1) else {
+                        slow.insert(i)
+                        continue
+                    }
+                    if step.isSettled {
+                        settled.insert(path.id)
+                        self.members[path.id]?.fittedIn = path.to
+                        self.members[path.id]?.lastSet = step.frame
+                    }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if resizes { nextResize[i] = now + (now - began) }
+                    continue
+                }
+                // A busy app would hold up the bar and the other pane, so its window waits for the end.
+                guard self.windows.slide(path.window, to: Self.interpolate(path.from, path.to, done), resizes: resizes) else {
+                    slow.insert(i)
+                    continue
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                // Resizing gets at most half the time; moving alone is cheap and keeps the window with the bar.
+                if resizes { nextResize[i] = now + (now - began) }
+            }
+        }, finish: { [weak self] in
+            guard let self, self.isOn else { return }
+            for id in inSight where !settled.contains(id) && self.members[id]?.group == key { self.members[id]?.fittedIn = nil }
+            self.placeShowing(force: false, only: inSight)
+            if self.groups[key]?.split != nil { self.scheduleSplitFit() }
+        }, pickerFrame: pendingSplitLeft[key] == nil ? nil : { done in
+            TabBarLayout.splitPanes(in: Self.interpolate(before, after, done), ratio: SplitPair.defaultRatio).rightFrame
+        })
+    }
+
     func quit() {
         setOn(false)
     }
 
     func settingsChanged() {
         guard isOn else { return }
-        if appliedBarPosition != barPosition() {
+        if appliedBarPosition != barPosition() || appliedBarAutoHides != barAutoHides() {
+            // A bar in view stays until the pointer leaves it, then slides away like any other time.
+            if barAutoHides(), !appliedBarAutoHides { revealedBars = Set(ScreenModel.current().map(\.id)) }
             apply(forcePlacement: true)
         }
     }
@@ -472,7 +552,7 @@ final class DeskTabsController {
                   !fight.hasGivenUp(id: split.leftID), !fight.hasGivenUp(id: split.rightID),
                   let left = members[split.leftID].flatMap({ AX.frame(of: $0.window) }),
                   let right = members[split.rightID].flatMap({ AX.frame(of: $0.window) }) else { continue }
-            let content = TabBarLayout.split(visibleFrame: display.visibleFrame, position: barPosition(), hasWindows: true).contentFrame
+            let content = layout(of: display).contentFrame
             guard let ratio = TabBarLayout.splitRatio(fittingLeftWidth: left.width, rightWidth: right.width,
                                                       in: content, ratio: split.ratio),
                   group.setSplitRatio(ratio), let fitted = group.split else { continue }
@@ -1314,8 +1394,9 @@ final class DeskTabsController {
         let reclaimed = fight.hasGivenUp(id: id)
         if reclaimed {
             fight.userTouched(id: id)
-            ensureFrame(for: id, in: display, hasWindows: true)
         }
+        // It may have been out of sight when a hiding bar last came or went.
+        if reclaimed || barAutoHides() { ensureFrame(for: id, in: display, hasWindows: true) }
         if previousSplit == nil, let split = group.activeSplit,
            let partnerID = split.partner(of: id), let partner = members[partnerID] {
             ensureFrame(for: partnerID, in: display, hasWindows: true)
@@ -1389,7 +1470,7 @@ final class DeskTabsController {
                 fight.userTouched(id: id)
                 // If user directly resized a split pane's inner edge, sync the split ratio & partner pane.
                 if var group = groups[m.group], let split = group.activeSplit, let pane = split.pane(for: id) {
-                    let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: barPosition(), hasWindows: true)
+                    let barSplit = layout(of: display)
                     let content = barSplit.contentFrame
                     let resizedInnerEdge: CGFloat? = switch pane {
                     case .left where abs(frame.minX - content.minX) <= 24 && abs(frame.width - lastSet.width) > 4:
@@ -1771,19 +1852,20 @@ final class DeskTabsController {
         DispatchQueue.main.asyncAfter(deadline: .now() + (inBudget ? 0.5 : 5), execute: work)
     }
 
-    private func placeShowing(force forcePlacement: Bool) {
+    private func placeShowing(force forcePlacement: Bool, only: Set<UInt32>? = nil) {
         guard canReadDesktop() else { return }
         let displays = ScreenModel.current()
         let position = barPosition()
         appliedBarPosition = position
+        appliedBarAutoHides = barAutoHides()
         let held = userMoved.isEmpty || !Self.leftButtonDown ? [] : userMoved
         var placements: [WindowPlacement] = []
         var moved: [(id: UInt32, target: CGRect)] = []
         for display in displays where fullScreenMember(on: display.id) == nil {
             guard let key = currentKey(on: display.id) else { continue }
             guard let group = groups[key], !group.items.isEmpty else { continue }
-            let split = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
-            for item in group.items {
+            let split = layout(of: display)
+            for item in group.items where only?.contains(item.id) != false {
                 guard let m = members[item.id], m.fullScreen == nil, !held.contains(item.id), !fight.hasGivenUp(id: item.id) else { continue }
                 let target = targetFrame(for: item.id, in: key, group: group, contentFrame: split.contentFrame)
                 if !forcePlacement, let fitted = m.fittedIn, TabBarLayout.framesMatch(fitted, target) {
@@ -1793,7 +1875,7 @@ final class DeskTabsController {
                 moved.append((item.id, target))
             }
         }
-        emitBarUpdate(displays: displays, position: position, refreshMetadata: true)
+        emitBarUpdate(displays: displays, position: position, refreshMetadata: only == nil)
         guard !placements.isEmpty else { return }
         defer { if groups.values.contains(where: { $0.split != nil }) { scheduleSplitFit() } }
         windows.applyGroup(placements) { [weak self] in
@@ -1804,8 +1886,7 @@ final class DeskTabsController {
                 self.members[id]?.fittedIn = actual == nil ? nil : target
                 self.members[id]?.lastSet = actual
                 guard let actual else { self.retryPlacement(busy: true); continue }
-                if actual.width < target.width - 8 || actual.height < target.height - 8 {
-                    let centered = Self.centeredFrame(size: actual.size, in: target)
+                if let centered = TabBarLayout.centeredFrame(ofUndersized: actual.size, in: target) {
                     if abs(actual.minX - centered.minX) > 2 || abs(actual.minY - centered.minY) > 2 {
                         self.windows.place(centered, of: m.window)
                         self.members[id]?.lastSet = AX.frame(of: m.window) ?? centered
@@ -1823,13 +1904,16 @@ final class DeskTabsController {
         }
     }
 
-    private static func centeredFrame(size: CGSize, in target: CGRect) -> CGRect {
-        CGRect(
-            x: (target.minX + max(0, target.width - size.width) / 2).rounded(),
-            y: (target.minY + max(0, target.height - size.height) / 2).rounded(),
-            width: size.width,
-            height: size.height
-        )
+    /// Where the glass frame, the tab bar and the windows go on a display.
+    private func layout(of display: Display, hasWindows: Bool = true) -> TabBarGeometry {
+        TabBarLayout.split(visibleFrame: display.visibleFrame, position: barPosition(),
+                           barAutoHides: barAutoHides() && !revealedBars.contains(display.id), hasWindows: hasWindows)
+    }
+
+    private static func interpolate(_ from: CGRect, _ to: CGRect, _ t: CGFloat) -> CGRect {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (a + (b - a) * t).rounded() }
+        let x = mix(from.minX, to.minX), y = mix(from.minY, to.minY)
+        return CGRect(x: x, y: y, width: mix(from.maxX, to.maxX) - x, height: mix(from.maxY, to.maxY) - y)
     }
 
     private func targetFrame(for id: UInt32, in key: GroupKey, group: TabStrip, contentFrame: CGRect) -> CGRect {
@@ -1913,7 +1997,7 @@ final class DeskTabsController {
     }
 
     private func applySplitFrames(for key: GroupKey, in display: Display, split: SplitPair) {
-        let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: barPosition(), hasWindows: true)
+        let barSplit = layout(of: display)
         let geom = TabBarLayout.splitPanes(in: barSplit.contentFrame, ratio: split.ratio)
         var placements: [WindowPlacement] = []
         var moved: [(id: UInt32, target: CGRect)] = []
@@ -1942,15 +2026,14 @@ final class DeskTabsController {
         // Behind a full-screen window nothing is placed; that happens when the desktop is back on screen.
         guard let m = members[id], m.fullScreen == nil, fullScreenMember(on: display.id) == nil,
               !fight.hasGivenUp(id: id) else { return }
-        let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: barPosition(), hasWindows: hasWindows)
+        let barSplit = layout(of: display, hasWindows: hasWindows)
         let target = groups[m.group].map { targetFrame(for: id, in: m.group, group: $0, contentFrame: barSplit.contentFrame) } ?? barSplit.contentFrame
         if let fitted = m.fittedIn, TabBarLayout.framesMatch(fitted, target) { return }
         windows.place(target, of: m.window)
         let actual = AX.frame(of: m.window)
         members[id]?.fittedIn = actual == nil ? nil : target
         if actual == nil { retryPlacement(busy: true) }
-        if let actual, actual.width < target.width - 8 || actual.height < target.height - 8 {
-            let centered = Self.centeredFrame(size: actual.size, in: target)
+        if let actual, let centered = TabBarLayout.centeredFrame(ofUndersized: actual.size, in: target) {
             windows.place(centered, of: m.window)
             members[id]?.lastSet = AX.frame(of: m.window) ?? centered
         } else if let actual, abs(actual.minX - target.minX) > 2 || abs(actual.minY - target.minY) > 2 {
@@ -1978,8 +2061,11 @@ final class DeskTabsController {
             // On the desktop itself, tabs whose windows are all in full screen would frame nothing.
             let hasWindows = isFullScreen || !desktopWindows(of: key).isEmpty
             guard hasWindows || list.items.count > 1 else { continue }
-            let barSplit = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
-            guard let parentFrame = barSplit.parentFrame, var barFrame = barSplit.barFrame else { continue }
+            // An empty desktop keeps its bar in view, as there is no window to make room for.
+            let hidesBar = isFullScreen || (hasWindows && barAutoHides())
+            let withBar = TabBarLayout.split(visibleFrame: display.visibleFrame, position: position, hasWindows: true)
+            guard let parentFrame = withBar.parentFrame, var barFrame = withBar.barFrame else { continue }
+            let contentFrame = hidesBar ? layout(of: display).contentFrame : withBar.contentFrame
             if let fullScreen {
                 barFrame = EdgeReveal.barFrame(in: display.frame, position: position,
                                                menuBarHeight: ScreenModel.menuBarHeight(of: display.id),
@@ -1987,7 +2073,7 @@ final class DeskTabsController {
             }
             let activeSplit = group.activeSplit
             let splitState: TabBarSplitState? = group.split.map { s in
-                let geom = TabBarLayout.splitPanes(in: barSplit.contentFrame, ratio: s.ratio)
+                let geom = TabBarLayout.splitPanes(in: contentFrame, ratio: s.ratio)
                 return TabBarSplitState(
                     pair: SplitPair(leftID: s.leftID, rightID: s.rightID, ratio: geom.effectiveRatio),
                     dividerFrame: geom.dividerFrame,
@@ -2001,7 +2087,7 @@ final class DeskTabsController {
             if let leftID = pendingSplitLeft[key],
                items.contains(where: { $0.id == leftID }),
                case let candidates = items.filter({ $0.id != leftID && !$0.isFullScreen }), !candidates.isEmpty {
-                let geom = TabBarLayout.splitPanes(in: barSplit.contentFrame, ratio: SplitPair.defaultRatio)
+                let geom = TabBarLayout.splitPanes(in: contentFrame, ratio: SplitPair.defaultRatio)
                 pickerState = TabBarSplitPickerState(
                     leftID: leftID,
                     pickerFrame: geom.rightFrame,
@@ -2025,10 +2111,12 @@ final class DeskTabsController {
             result[display.id] = TabBarDisplayState(
                 display: display,
                 isFullScreen: isFullScreen,
+                hidesBar: hidesBar,
+                isRevealed: hidesBar && !isFullScreen && revealedBars.contains(display.id),
                 position: position,
                 parentFrame: isFullScreen ? barFrame : parentFrame,
                 barFrame: barFrame,
-                contentFrame: barSplit.contentFrame,
+                contentFrame: contentFrame,
                 items: items,
                 split: splitState,
                 splitPicker: pickerState,
@@ -2053,6 +2141,11 @@ final class DeskTabsController {
                 }
             )
         }
+        // A bar that was replaced or stopped hiding starts out hidden next time. An empty desktop's bar is in view, so
+        // it stays until the pointer leaves it when windows arrive.
+        revealedBars = Set(result.values.filter { state in
+            !state.isFullScreen && (state.hidesBar ? revealedBars.contains(state.display.id) : barAutoHides())
+        }.map(\.display.id))
         onBarUpdate(result)
     }
 

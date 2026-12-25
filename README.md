@@ -19,6 +19,8 @@ DeskTabs will ask for Accessibility access, which it needs to arrange your windo
 - **Split view** — Put two windows side by side with the split button, `⌥`-click on a tab, or a tab's right-click menu. Drag the divider to resize; it stops where a window won't get any narrower. Right-click the divider to swap, reset, or unsplit.
 - **Multiple desktops** — Keep separate sets of tabs on each display. The button at the start of the bar switches, adds, renames, and deletes desktops; right-click a tab and choose **Move to Desktop** to send it to another one, on this display or any other. **Move All Tabs to** in the button's menu sends every tab at once. Deleting a desktop moves its tabs to the next one. Names are kept after a restart, but all windows start on the first desktop.
 - **Tabs in full screen** — A window in macOS full screen keeps its tab. Push the pointer to the screen edge your tab bar is on and the tabs slide in over the app.
+- **Bar menu** — Right-click the open space of the tab bar to put it on another side of the screen or turn auto-hide on and off.
+- **Auto-hide** — Turn on **Automatically hide the tab bar** in Settings, or right-click the bar's open space, to give its space to your windows. Push the pointer to the bar's screen edge and they make room for it until you move away. An empty desktop keeps its bar in view.
 - **App picker** — Click `+` or double-click the bar to open an app in a tab. `⇧↩` opens a new window, `⌥↩` opens it in split view.
 - **Quick switcher** — Search the open windows on every display and desktop and your installed apps in one list.
 - **Pinned tabs & badges** — Right-click a tab to pin it to the start of the bar. Tabs show a dot when their app has a Dock badge.

@@ -62,6 +62,7 @@ final class Settings: ObservableObject {
     @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: "enabled") } }
     @Published var toggleShortcut: Shortcut? { didSet { save(toggleShortcut, forKey: "toggleShortcut") } }
     @Published var barPosition: TabBarPosition { didSet { defaults.set(barPosition.rawValue, forKey: "barPosition") } }
+    @Published var barAutoHides: Bool { didSet { defaults.set(barAutoHides, forKey: "barAutoHides") } }
     /// Fingers for the horizontal tab-switch swipe: 4, 3, or 0 (off).
     @Published var swipeFingers: Int { didSet { defaults.set(swipeFingers, forKey: "swipeFingers") } }
     @Published var hotkeyModifier: Modifier { didSet { defaults.set(hotkeyModifier.rawValue, forKey: "hotkeyModifier") } }
@@ -84,6 +85,7 @@ final class Settings: ObservableObject {
     static let defaultValues: [String: Any] = [
         "enabled": true,
         "barPosition": TabBarPosition.top.rawValue,
+        "barAutoHides": false,
         "swipeFingers": 4,
         "hotkeyModifier": Modifier.controlOption.rawValue,
         "highlightColor": HighlightColor.blue.rawValue,
@@ -95,6 +97,7 @@ final class Settings: ObservableObject {
         defaults.register(defaults: Self.defaultValues)
         enabled = defaults.bool(forKey: "enabled")
         barPosition = TabBarPosition(rawValue: defaults.string(forKey: "barPosition") ?? "") ?? .top
+        barAutoHides = defaults.bool(forKey: "barAutoHides")
         swipeFingers = defaults.integer(forKey: "swipeFingers")
         hotkeyModifier = Modifier(rawValue: defaults.string(forKey: "hotkeyModifier") ?? "") ?? .controlOption
         highlightColor = HighlightColor(rawValue: defaults.string(forKey: "highlightColor") ?? "") ?? .blue
@@ -119,6 +122,7 @@ final class Settings: ObservableObject {
         enabled = true
         toggleShortcut = nil
         barPosition = .top
+        barAutoHides = false
         swipeFingers = 4
         hotkeyModifier = .controlOption
         highlightColor = .blue

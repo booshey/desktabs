@@ -456,13 +456,22 @@ public enum TabBarLayout {
 
     /// Splits `visibleFrame` into a padded Liquid Glass parent frame, a seamless floating tab strip inside it,
     /// and the inner `contentFrame` where wrapped windows sit with minimal glass padding on all sides.
+    /// A bar that hides itself takes no room, so there is no `barFrame` and windows fill the parent frame.
     public static func split(visibleFrame: CGRect, position: TabBarPosition,
                              barHeight: CGFloat = defaultBarHeight,
                              sidebarWidth: CGFloat = defaultSidebarWidth,
                              outerMargin: CGFloat = outerMargin,
                              contentPadding: CGFloat = contentPadding,
+                             barAutoHides: Bool = false,
                              hasWindows: Bool) -> TabBarGeometry {
         let parent = visibleFrame.insetBy(dx: outerMargin, dy: outerMargin)
+        if barAutoHides {
+            let content = parent.insetBy(dx: contentPadding, dy: contentPadding)
+            guard hasWindows, content.height >= minimumContentHeight, content.width >= 200 else {
+                return TabBarGeometry(parentFrame: nil, barFrame: nil, contentFrame: visibleFrame)
+            }
+            return TabBarGeometry(parentFrame: parent, barFrame: nil, contentFrame: content)
+        }
         switch position {
         case .top, .bottom:
             let innerHeight = parent.height - barHeight - contentPadding
@@ -823,6 +832,14 @@ public enum TabBarLayout {
         let w = max(100, (windowSize.width * scale).rounded())
         let h = max(72, (windowSize.height * scale).rounded())
         return CGSize(width: min(w, maxSize.width), height: min(h, maxSize.height))
+    }
+
+    /// Where a window goes that is clearly smaller than its pane, or nil when it fills it.
+    public static func centeredFrame(ofUndersized size: CGSize, in pane: CGRect) -> CGRect? {
+        guard size.width < pane.width - 8 || size.height < pane.height - 8 else { return nil }
+        return CGRect(x: (pane.minX + max(0, pane.width - size.width) / 2).rounded(),
+                      y: (pane.minY + max(0, pane.height - size.height) / 2).rounded(),
+                      width: size.width, height: size.height)
     }
 
     /// True when two rects match within `frameTolerance` on origin and size.

@@ -58,6 +58,18 @@ func runDeskTabsLayoutChecks() {
     let flushSplit = TabBarLayout.split(visibleFrame: visible, position: .top, hasWindows: true)
     checkEqual(flushSplit.parentFrame, visible, "default split is flush with screen visibleFrame")
     checkEqual(flushSplit.contentFrame, CGRect(x: 4, y: 67, width: 1432, height: 829), "default contentFrame has minimal 4pt side/bottom padding")
+    for position in TabBarPosition.allCases {
+        let hiding = TabBarLayout.split(visibleFrame: visible, position: position, barAutoHides: true, hasWindows: true)
+        checkEqual(hiding.parentFrame, visible, "a hiding \(position) bar keeps the glass frame")
+        checkEqual(hiding.contentFrame, visible.insetBy(dx: 4, dy: 4), "windows fill the frame with a hiding \(position) bar")
+        check(hiding.barFrame == nil, "a hiding \(position) bar takes no room")
+    }
+    checkEqual(TabBarLayout.split(visibleFrame: visible, position: .top, barAutoHides: true, hasWindows: false).parentFrame, nil,
+               "a hiding bar leaves no frame without windows")
+    let pane = CGRect(x: 4, y: 40, width: 1000, height: 900)
+    checkEqual(TabBarLayout.centeredFrame(ofUndersized: CGSize(width: 1000, height: 892), in: pane), nil, "a window 8pt short counts as filling its pane")
+    checkEqual(TabBarLayout.centeredFrame(ofUndersized: CGSize(width: 1000, height: 880), in: pane), CGRect(x: 4, y: 50, width: 1000, height: 880), "a shorter window is centered in its pane")
+    checkEqual(TabBarLayout.centeredFrame(ofUndersized: CGSize(width: 1200, height: 500), in: pane), CGRect(x: 4, y: 240, width: 1200, height: 500), "a window wider than its pane keeps to the pane's left edge")
     checkEqual(TabBarLayout.splitGap, 4, "splitGap is reduced to 4pt")
 
     // TabBarLayout.compute: left-aligned tabs, shrinking then scrolling on overflow

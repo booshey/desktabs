@@ -40,6 +40,10 @@ struct TabBarDisplayState {
     let display: Display
     /// The display is showing a full-screen window, so the bar floats over it and only shows at the screen edge.
     let isFullScreen: Bool
+    /// The bar only shows at the screen edge: over a full-screen window, or beside windows that make room for it.
+    let hidesBar: Bool
+    /// The windows are making room for a bar that hides.
+    let isRevealed: Bool
     let position: TabBarPosition
     let parentFrame: CGRect       // AX coordinates of the Liquid Glass parent window
     let barFrame: CGRect          // AX coordinates of the floating tab strip band inside parentFrame
@@ -69,6 +73,12 @@ final class TabBarController {
     var onKeyAction: ((TabBarKeyAction, UInt32) -> Void)?
     /// Emitted when a tab bar gains or loses keyboard focus.
     var onBarKeyChanged: ((Bool, UInt32) -> Void)?
+    var onSetBarPosition: ((TabBarPosition) -> Void)?
+    var onToggleAutoHide: (() -> Void)?
+    /// Whether the setting is on, for the bar's menu.
+    var barAutoHides = false
+    /// Starts the windows' share of a hiding bar coming into view or leaving on a desktop, given how much of it shows.
+    var slideWindows: ((_ isShown: Bool, _ shown: CGFloat, _ displayID: UInt32) -> WindowSlide?)?
     var onSplitCommand: ((SplitCommand, UInt32) -> Void)?
     var onOpenApp: ((URL, AppLaunchMode, UInt32) -> Void)?
     var onTogglePin: ((UInt32, UInt32) -> Void)?
@@ -105,13 +115,14 @@ final class TabBarController {
     private var hidePreviewWork: DispatchWorkItem?
     private var isDragging = false
     private var isContextMenuOpen = false
-    private let reveal = FullScreenReveal()
+    private let reveal = BarReveal()
+    private var slides: [UInt32: BarSlide] = [:]
 
     init() {
         reveal.isHeld = { [weak self] displayID in
             guard let self else { return false }
             return self.isDragging || self.isContextMenuOpen || self.appPickerDisplayID == displayID
-                || self.panels[displayID]?.isKeyWindow == true
+                || self.panels[displayID]?.isKeyWindow == true || self.dividers[displayID]?.isDragging == true
         }
         reveal.onChange = { [weak self] displayID, isShown in self?.setBarShown(isShown, onDisplay: displayID) }
         appPickerPanel.onSelectApp = { [weak self] app, mode in
@@ -140,10 +151,24 @@ final class TabBarController {
     }
 
     func update(displays: [UInt32: TabBarDisplayState]) {
-        for (id, state) in displays where states[id].map({ $0.isFullScreen != state.isFullScreen }) == true { removeBar(id) }
+        for (id, state) in displays {
+            guard let old = states[id], old.isFullScreen != state.isFullScreen || old.hidesBar != state.hidesBar else { continue }
+            let panel = panels[id]
+            if !old.isFullScreen, state.isRevealed, panel?.isVisible == true {
+                reveal.adopt(id)
+            } else if !old.isFullScreen, !state.isFullScreen, !state.hidesBar, let panel {
+                // It stops hiding, wherever it was on its way.
+                reveal.reset(id)
+                stopSlide(id)
+                panel.slide(to: 1)
+                panel.alphaValue = 1
+            } else {
+                removeBar(id)
+            }
+        }
         states = displays
         reveal.watch(displays.compactMapValues {
-            $0.isFullScreen ? .init(display: $0.display.frame, position: $0.position, barFrame: $0.barFrame) : nil
+            $0.hidesBar ? .init(display: $0.display.frame, position: $0.position, barFrame: $0.barFrame) : nil
         })
         let activeDisplayIDs = Set(displays.keys)
         let activeWindowIDs = Set(displays.values.flatMap { $0.items.map(\.id) })
@@ -152,6 +177,7 @@ final class TabBarController {
             backdrops.removeValue(forKey: id)?.orderOut(nil)
         }
         for id in Array(panels.keys) where !activeDisplayIDs.contains(id) {
+            stopSlide(id)
             if let panel = panels.removeValue(forKey: id) {
                 panel.cancelDragIfNeeded()
                 panel.orderOut(nil)
@@ -184,7 +210,7 @@ final class TabBarController {
             let panel = panels[displayID] ?? makePanel(for: displayID)
             panel.accentColor = accentColor
             panel.apply(state: state, primaryHeight: primaryHeight)
-            if !panel.isVisible { panel.orderFrontRegardless() }
+            if !state.hidesBar, !panel.isVisible { panel.orderFrontRegardless() }
 
             if let split = state.split, split.isActive {
                 let divider = dividers[displayID] ?? makeDivider(for: displayID)
@@ -200,7 +226,9 @@ final class TabBarController {
             if let pickerState = state.splitPicker {
                 let picker = pickers[displayID] ?? makePicker(for: displayID)
                 picker.accentColor = accentColor
-                picker.apply(state: pickerState, primaryHeight: primaryHeight)
+                // During a slide it moves with the windows, whose end this already describes.
+                picker.apply(state: pickerState, primaryHeight: primaryHeight,
+                             keepsFrame: slides[displayID] != nil && picker.isVisible)
                 if !picker.isVisible { picker.orderFrontRegardless() }
             } else if let picker = pickers.removeValue(forKey: displayID) {
                 picker.orderOut(nil)
@@ -239,14 +267,17 @@ final class TabBarController {
         dividers.removeAll()
         for picker in pickers.values { picker.orderOut(nil) }
         pickers.removeAll()
+        for id in Array(slides.keys) { stopSlide(id) }
         states.removeAll()
         reveal.watch([:])
         previews.clear()
     }
 
-    // MARK: - Bar over full-screen windows
+    // MARK: - Bar that hides
 
     private func removeBar(_ displayID: UInt32) {
+        reveal.reset(displayID)
+        stopSlide(displayID)
         backdrops.removeValue(forKey: displayID)?.orderOut(nil)
         if let panel = panels.removeValue(forKey: displayID) {
             panel.cancelDragIfNeeded()
@@ -268,6 +299,7 @@ final class TabBarController {
     }
 
     private func setBarShown(_ isShown: Bool, onDisplay displayID: UInt32) {
+        if states[displayID]?.isFullScreen == false { slideBar(isShown, onDisplay: displayID); return }
         guard let state = states[displayID], state.isFullScreen, let backdrop = backdrops[displayID],
               let panel = panels[displayID], let primaryHeight = NSScreen.screens.first?.frame.height else { return }
         let resting = cocoaRect(fromAX: state.barFrame, primaryHeight: primaryHeight)
@@ -302,6 +334,64 @@ final class TabBarController {
                 for window in windows { window.orderOut(nil) }
             }
         })
+    }
+
+    /// Slides a desktop's bar and windows as one: the bar stays against the window's edge the whole way.
+    private func slideBar(_ isShown: Bool, onDisplay displayID: UInt32) {
+        guard let state = states[displayID], state.hidesBar, let panel = panels[displayID] else { return }
+        let start = slides[displayID]?.shown ?? (isShown ? 0 : 1)
+        stopSlide(displayID)
+        dismissPreview(animated: false)
+        // It comes back in its new place once the panes have settled.
+        dividers[displayID]?.orderOut(nil)
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            fadeBar(isShown, panel: panel, onDisplay: displayID)
+            return
+        }
+        panel.slide(to: start)
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        let windows = slideWindows?(isShown, start, displayID)
+        let primaryHeight = NSScreen.screens.first?.frame.height
+        slides[displayID] = BarSlide(from: start, showing: isShown, step: { [weak self] done, shown in
+            windows?.move(done)
+            panel.slide(to: shown)
+            if let pickerFrame = windows?.pickerFrame, let primaryHeight {
+                self?.pickers[displayID]?.place(at: pickerFrame(done), primaryHeight: primaryHeight)
+            }
+        }, completion: { [weak self] in
+            guard let self else { return }
+            self.slides[displayID] = nil
+            windows?.finish()
+            if !isShown {
+                panel.orderOut(nil)
+                panel.slide(to: 1)
+            }
+        })
+    }
+
+    /// For Reduce Motion: windows go straight to their new frames and the bar fades.
+    private func fadeBar(_ isShown: Bool, panel: DeskTabsBarPanel, onDisplay displayID: UInt32) {
+        if isShown {
+            slideWindows?(true, 0, displayID)?.finish()
+            if !panel.isVisible { panel.alphaValue = 0 }
+            panel.orderFrontRegardless()
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = isShown ? 0.18 : 0.12
+            panel.animator().alphaValue = isShown ? 1 : 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard !isShown, let self, !self.reveal.isShown(displayID), self.panels[displayID] === panel else { return }
+                panel.orderOut(nil)
+                self.slideWindows?(false, 1, displayID)?.finish()
+            }
+        })
+    }
+
+    private func stopSlide(_ displayID: UInt32) {
+        slides.removeValue(forKey: displayID)?.stop()
     }
 
     // MARK: - Panel creation
@@ -379,6 +469,9 @@ final class TabBarController {
             self.dismissPreview(animated: false)
             self.onDesktopCommand?(command, displayID)
         }
+        panel.onSetBarPosition = { [weak self] in self?.onSetBarPosition?($0) }
+        panel.onToggleAutoHide = { [weak self] in self?.onToggleAutoHide?() }
+        panel.barAutoHides = { [weak self] in self?.barAutoHides ?? false }
         panel.onContextMenuWillOpen = { [weak self] in
             guard let self else { return }
             self.isContextMenuOpen = true
@@ -697,7 +790,7 @@ private final class DeskTabsBackdropPanel: NSPanel {
 // MARK: - Transparent floating tab overlay
 
 @MainActor
-private final class DeskTabsBarPanel: NSPanel {
+private final class DeskTabsBarPanel: NSPanel, NSMenuDelegate {
     let displayID: UInt32
     var onSelect: ((UInt32) -> Void)?
     var onKeyChanged: ((Bool) -> Void)?
@@ -715,6 +808,9 @@ private final class DeskTabsBarPanel: NSPanel {
     var onDesktopCommand: ((DesktopCommand) -> Void)?
     var onContextMenuWillOpen: (() -> Void)?
     var onContextMenuDidClose: (() -> Void)?
+    var onSetBarPosition: ((TabBarPosition) -> Void)?
+    var onToggleAutoHide: (() -> Void)?
+    var barAutoHides: (() -> Bool)?
 
     var isAppPickerOpen: Bool = false {
         didSet { newTabButton.isOn = isAppPickerOpen }
@@ -751,6 +847,7 @@ private final class DeskTabsBarPanel: NSPanel {
     private var currentPinnedIDs: Set<UInt32> = []
     private var currentSplit: TabBarSplitState?
     private var position: TabBarPosition = .top
+    private var isFullScreen = false
     private var drag: DragState?
     private var settlingID: UInt32?
     private var cursorPushed = false
@@ -765,9 +862,13 @@ private final class DeskTabsBarPanel: NSPanel {
         level = .floating
         isOpaque = false
         backgroundColor = .clear
+        // Unless this is set, macOS sends clicks on the clear space around the tabs to the window underneath.
+        ignoresMouseEvents = false
         hasShadow = false
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
+        // macOS would scale the bar as it comes and goes, on top of its own slide.
+        animationBehavior = .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isMovableByWindowBackground = false
 
@@ -799,6 +900,7 @@ private final class DeskTabsBarPanel: NSPanel {
         documentView.addSubview(splitGroupBackdrop)
 
         documentView.onBackgroundMouseDown = { [weak self] in self?.activateBar() }
+        documentView.makeMenu = { [weak self] in self?.makeBarMenu() }
         documentView.onDoubleClick = { [weak self] in self?.onDoubleClickEmpty?() }
         scrollView.documentView = documentView
         scrollContainer.addSubview(scrollView)
@@ -818,6 +920,7 @@ private final class DeskTabsBarPanel: NSPanel {
         let root = DeskTabsBarRootView()
         root.onMouseExited = { [weak self] in self?.onBarMouseExited?() }
         root.onBackgroundMouseDown = { [weak self] in self?.activateBar() }
+        root.makeMenu = { [weak self] in self?.makeBarMenu() }
         root.onDoubleClick = { [weak self] in self?.onDoubleClickEmpty?() }
         root.addSubview(desktopButton)
         root.addSubview(scrollContainer)
@@ -826,8 +929,48 @@ private final class DeskTabsBarPanel: NSPanel {
         contentView = root
     }
 
+    /// The menu for the open space around the tabs.
+    private func makeBarMenu() -> NSMenu {
+        onContextMenuWillOpen?()
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.addItem(.sectionHeader(title: "Tab Bar Position"))
+        for (title, choice) in [("Top", TabBarPosition.top), ("Bottom", .bottom), ("Left", .left), ("Right", .right)] {
+            let item = ActionMenuItem(title) { [weak self] in self?.onSetBarPosition?(choice) }
+            item.state = choice == position ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        // Over a full-screen window it hides either way.
+        let hide = ActionMenuItem(isFullScreen ? "Automatically Hide Outside Full Screen" : "Automatically Hide Tab Bar") { [weak self] in
+            self?.onToggleAutoHide?()
+        }
+        hide.state = barAutoHides?() == true ? .on : .off
+        menu.addItem(hide)
+        return menu
+    }
+
+    func menuDidClose(_ menu: NSMenu) { onContextMenuDidClose?() }
+
     var newTabAnchorAX: CGRect? {
-        anchorRectAX(for: newTabButton)
+        // Where the button ends up, if the bar is still sliding in.
+        let origin = contentView?.bounds.origin ?? .zero
+        contentView?.setBoundsOrigin(.zero)
+        defer { contentView?.setBoundsOrigin(origin) }
+        return anchorRectAX(for: newTabButton)
+    }
+
+    /// Shows the bar partway in from its screen edge. The panel itself stays put and clips what isn't in yet,
+    /// so nothing strays onto a neighboring display.
+    func slide(to shown: CGFloat) {
+        let hidden = 1 - shown
+        let origin = switch position {
+        case .top: CGPoint(x: 0, y: (frame.height * hidden).rounded())
+        case .bottom: CGPoint(x: 0, y: -(frame.height * hidden).rounded())
+        case .left: CGPoint(x: (frame.width * hidden).rounded(), y: 0)
+        case .right: CGPoint(x: -(frame.width * hidden).rounded(), y: 0)
+        }
+        contentView?.setBoundsOrigin(origin)
     }
 
     override var canBecomeKey: Bool { true }
@@ -871,6 +1014,7 @@ private final class DeskTabsBarPanel: NSPanel {
     func apply(state: TabBarDisplayState, primaryHeight: CGFloat) {
         guard drag == nil else { return }
         position = state.position
+        isFullScreen = state.isFullScreen
         currentSplit = state.split
         let isVertical = state.position.isVertical
         scrollView.horizontalScrollElasticity = isVertical ? .none : .allowed
@@ -1244,7 +1388,9 @@ private final class DeskTabsBarPanel: NSPanel {
 private final class DeskTabsFlippedDocumentView: NSView {
     var onBackgroundMouseDown: (() -> Void)?
     var onDoubleClick: (() -> Void)?
+    var makeMenu: (() -> NSMenu?)?
     override var isFlipped: Bool { true }
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
@@ -1259,9 +1405,11 @@ private final class DeskTabsBarRootView: NSView {
     var onMouseExited: (() -> Void)?
     var onBackgroundMouseDown: (() -> Void)?
     var onDoubleClick: (() -> Void)?
+    var makeMenu: (() -> NSMenu?)?
     private var tracking: NSTrackingArea?
 
     override var isFlipped: Bool { true }
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
@@ -1906,6 +2054,8 @@ private final class DeskTabsSplitDividerPanel: NSPanel {
     }
 
     private static let hitWidth: CGFloat = 14
+    var isDragging: Bool { dividerView.isDragging }
+
     private let dividerView = DeskTabsSplitDividerView()
     private var contentFrameAX: CGRect = .zero
     private var primaryHeight: CGFloat = 0
@@ -2140,13 +2290,17 @@ private final class DeskTabsSplitPickerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    func apply(state: TabBarSplitPickerState, primaryHeight: CGFloat) {
-        let targetCocoa = cocoaRect(fromAX: state.pickerFrame, primaryHeight: primaryHeight)
+    func apply(state: TabBarSplitPickerState, primaryHeight: CGFloat, keepsFrame: Bool) {
+        if !keepsFrame { place(at: state.pickerFrame, primaryHeight: primaryHeight) }
+        pickerView.configure(candidates: state.candidates)
+    }
+
+    func place(at frameAX: CGRect, primaryHeight: CGFloat) {
+        let targetCocoa = cocoaRect(fromAX: frameAX, primaryHeight: primaryHeight)
         if frame != targetCocoa {
             setFrame(targetCocoa, display: true)
         }
         pickerView.frame = CGRect(origin: .zero, size: targetCocoa.size)
-        pickerView.configure(candidates: state.candidates)
     }
 
     override func keyDown(with event: NSEvent) {

@@ -85,7 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         windows.restoreEnhancedUIAfterCrash()
 
-        let ctrl = DeskTabsController(windows: windows, barPosition: { [settings] in settings.barPosition }, feedback: feedback)
+        let ctrl = DeskTabsController(windows: windows, barPosition: { [settings] in settings.barPosition },
+                                      barAutoHides: { [settings] in settings.barAutoHides }, feedback: feedback)
         controller = ctrl
 
         let eventTap = EventTapService()
@@ -116,6 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         tabBar.onBarKeyChanged = { [weak ctrl] isKey, displayID in
             ctrl?.barKeyChanged(isKey, onDisplay: displayID)
+        }
+
+        tabBar.onSetBarPosition = { [settings] in settings.barPosition = $0 }
+        tabBar.onToggleAutoHide = { [settings] in settings.barAutoHides.toggle() }
+        tabBar.slideWindows = { [weak ctrl] isRevealed, shown, displayID in
+            ctrl?.slideWindows(barRevealed: isRevealed, from: shown, onDisplay: displayID)
         }
 
         tabBar.onSelectWindow = { [weak ctrl] windowID, displayID in
@@ -211,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func applySettings() {
         feedback.hapticsEnabled = settings.haptics
         tabBar.accentColor = settings.highlightColor.nsColor
+        tabBar.barAutoHides = settings.barAutoHides
         statusItem.isVisible = settings.showMenuBarIcon || !PermissionsOnboarding.isTrusted(prompt: false)
         tap?.update(settings.tapSettings)
         controller?.setOn(settings.enabled)

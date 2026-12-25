@@ -22,6 +22,11 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(!settings.enabled)
+                Toggle(isOn: $settings.barAutoHides) {
+                    Text("Automatically hide the tab bar")
+                    Text("Windows use the bar's space, and make room for it when you move the pointer to its screen edge.")
+                }
+                .disabled(!settings.enabled)
 
                 LabeledContent("Focus ring color") {
                     HStack(spacing: 6) {
@@ -61,7 +66,7 @@ struct SettingsView: View {
                     if settings.swipeFingers != 0 {
                         ShortcutHint(keys: "Swipe", detail: "Left or right for tabs, up or down for desktops (replaces Mission Control for that number of fingers)")
                     }
-                    ShortcutHint(keys: "Mouse", detail: "Drag to reorder; middle-click to close; double-click bar to open app; ⌥-click a tab to split right; right-click to pin or split")
+                    ShortcutHint(keys: "Mouse", detail: "Drag to reorder; middle-click to close; double-click bar to open app; ⌥-click a tab to split right; right-click to pin or split; right-click the bar's open space to move or auto-hide it")
                 }
                 .padding(.vertical, 2)
             }
