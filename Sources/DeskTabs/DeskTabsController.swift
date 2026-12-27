@@ -1372,10 +1372,20 @@ final class DeskTabsController {
         switch event {
         case .windowsChanged: windowsChangedPending = true; scheduleSync()
         case .spaceChanged: scheduleSync()
-        case .focused(let window): updateKeyTarget(Spaces.windowNumber(of: window)); focus(window)
+        case .focused(let window): updateKeyTarget(Spaces.windowNumber(of: window)); checkUntabbed(window); focus(window)
         case .focusedNone: updateKeyTarget(nil)
         case .frameChanged(let window): frameChanged(window)
         }
+    }
+
+    /// A window can come back without its app reporting a new one, as when an app returns from the menu bar.
+    private func checkUntabbed(_ window: AXUIElement) {
+        if let id = Spaces.windowNumber(of: window), members[id] != nil { return }
+        let pid = Self.pid(of: window)
+        guard pid != ProcessInfo.processInfo.processIdentifier,
+              NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else { return }
+        windowsChangedPending = true
+        scheduleSync()
     }
 
     private func focus(_ window: AXUIElement) {

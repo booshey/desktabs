@@ -30,6 +30,9 @@ final class WindowWatcher {
     private var watched: [pid_t: Watched] = [:]
     private var retrying: Set<pid_t> = []
     private var workspaceTokens: [NSObjectProtocol] = []
+    private var runningApps: NSKeyValueObservation?
+    /// Holds each app too, since observing one doesn't keep it alive.
+    private var policies: [pid_t: (app: NSRunningApplication, observation: NSKeyValueObservation)] = [:]
 
     func start() {
         guard workspaceTokens.isEmpty else { return }
@@ -65,11 +68,18 @@ final class WindowWatcher {
             self.onEvent?(.spaceChanged)
         }
         for app in NSWorkspace.shared.runningApplications { observe(app, attempt: 0, late: false) }
+        // macOS posts no launch or quit notification for apps without a Dock icon, but does list them here.
+        runningApps = NSWorkspace.shared.observe(\.runningApplications) { @Sendable [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.followPolicies() } }
+        }
+        followPolicies()
     }
 
     func stop() {
         for token in workspaceTokens { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         workspaceTokens = []
+        runningApps = nil
+        policies = [:]
         retrying = []
         for pid in Array(watched.keys) { unobserve(pid) }
     }
@@ -127,6 +137,31 @@ final class WindowWatcher {
     }
 
     // MARK: - Observers
+
+    /// Follows which running apps have a Dock icon. Apps that hide in the menu bar drop theirs and take it back later,
+    /// often after their window is already open and focused.
+    private func followPolicies() {
+        guard !workspaceTokens.isEmpty else { return }
+        let apps = NSWorkspace.shared.runningApplications
+        let running = Set(apps.map(\.processIdentifier))
+        for pid in Array(policies.keys) where !running.contains(pid) {
+            policies[pid] = nil
+            unobserve(pid)
+        }
+        for app in apps where policies[app.processIdentifier] == nil {
+            let pid = app.processIdentifier
+            policies[pid] = (app, app.observe(\.activationPolicy) { @Sendable [weak self] _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.policyChanged(pid) } }
+            })
+        }
+    }
+
+    private func policyChanged(_ pid: pid_t) {
+        guard !workspaceTokens.isEmpty, let app = NSRunningApplication(processIdentifier: pid),
+              app.activationPolicy == .regular else { return }
+        if !retrying.contains(pid) { observe(app, attempt: 0, late: true) }
+        onEvent?(.windowsChanged)
+    }
 
     private func observe(_ app: NSRunningApplication, attempt: Int, late: Bool) {
         let pid = app.processIdentifier
