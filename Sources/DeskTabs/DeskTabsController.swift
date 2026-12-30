@@ -65,8 +65,8 @@ final class DeskTabsController {
         var appIcon: NSImage?
     }
 
-    /// How long after an app starts its windows may still be old ones opening again.
-    private static let reopeningTime: TimeInterval = 30
+    /// How often to check whether windows with a guessed place have their title yet, which macOS doesn't report.
+    private static let guessCheckDelay: TimeInterval = 2
     private static let unreadRetryDelays: [TimeInterval] = [0.5, 1, 2]
     /// How long a window may take to enter or leave full screen, when macOS lists it on no Space.
     private static let fullScreenTransition: TimeInterval = 2
@@ -690,6 +690,7 @@ final class DeskTabsController {
               showingDisplay(of: m.group) != nil, var group = groups[m.group] else { return false }
         let oldSplit = group.split
         guard group.move(id: windowID, toIndex: destination) else { return false }
+        tabMemory.update(at: m.group.place) { $0.confirm(windowID) }
         groups[m.group] = group
         if group.split != oldSplit {
             apply(forcePlacement: true)
@@ -706,6 +707,7 @@ final class DeskTabsController {
               showingDisplay(of: m.group) != nil, var group = groups[m.group] else { return false }
         let oldSplit = group.split
         guard group.togglePin(id: windowID) else { return false }
+        tabMemory.update(at: m.group.place) { $0.confirm(windowID) }
         groups[m.group] = group
         if group.split != oldSplit {
             apply(forcePlacement: true)
@@ -1310,6 +1312,7 @@ final class DeskTabsController {
         guard var group = groups[key] else { return false }
         let oldSplit = group.split
         if group.swap(id: id, toward: side) {
+            tabMemory.update(at: key.place) { $0.confirm(id) }
             groups[key] = group
             if group.split != oldSplit {
                 apply(forcePlacement: true)
@@ -1705,16 +1708,28 @@ final class DeskTabsController {
         let focused = AppDelegate.focusedWindow().flatMap(Spaces.windowNumber(of:))
         defer { updateKeyTarget(focused) }
 
-        for (key, list) in joining {
+        let joined = Set(joining.values.joined().map(\.id))
+        let guessed = Dictionary(grouping: members.keys.filter { id in
+            !joined.contains(id) && members[id].map { tabMemory.memory(at: $0.group.place).guessedIDs.contains(id) } ?? false
+        }, by: { members[$0]!.group })
+        for key in Set(joining.keys).union(guessed.keys) {
+            let list = joining[key] ?? []
             var group = groups[key] ?? TabStrip()
             let wasEmpty = group.items.isEmpty
             let sorted = TabStrip.adopt(list)
             let arrivals = sorted.filter { splitWithLeft[$0] == nil }.compactMap { id in
                 members[id].map { arrivingTab(id, $0, wasOpenHere: placesOfApp[Self.pid(of: $0.window)]?.contains(key.place) == true,
                                               isRequested: appendAtEnd.contains(id)) }
+            } + (guessed[key] ?? []).compactMap { id in
+                members[id].map { arrivingTab(id, $0, wasOpenHere: true, isRequested: false) }
             }
             var returned: Set<UInt32> = []
-            tabMemory.update(at: key.place) { returned = $0.claim(arrivals, living: living) }
+            tabMemory.update(at: key.place) {
+                // A guessed window that left and came back returns to that place like any other.
+                for id in sorted { $0.confirm(id) }
+                returned = $0.claim(arrivals, living: living, now: Date.timeIntervalSinceReferenceDate)
+            }
+            if !tabMemory.memory(at: key.place).guessedIDs.isEmpty { syncLater(after: Self.guessCheckDelay) }
             tabMemory.memory(at: key.place).restore(returned, into: &group)
             var previous: UInt32?
             for id in sorted where !returned.contains(id) {
@@ -1766,9 +1781,10 @@ final class DeskTabsController {
 
     /// `isRequested` windows were just asked for with `+` or the quick switcher, so only the very same window goes back.
     private func arrivingTab(_ id: UInt32, _ m: Member, wasOpenHere: Bool, isRequested: Bool) -> ArrivingTab {
+        _ = metadata(for: id, window: m.window, refresh: true)
         let record = tabRecord(id, m, isPinned: false)
         let launched = NSRunningApplication(processIdentifier: Self.pid(of: m.window))?.launchDate
-        let justLaunched = launched.map { -$0.timeIntervalSinceNow < Self.reopeningTime } ?? false
+        let justLaunched = launched.map { -$0.timeIntervalSinceNow < TabMemory.reopeningTime } ?? false
         return ArrivingTab(windowID: id, app: record.app, titleKey: record.titleKey,
                            isAppReturning: !isRequested && (justLaunched || !wasOpenHere))
     }
