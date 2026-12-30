@@ -86,16 +86,6 @@ public struct SplitPaneGeometry: Equatable, Sendable {
     }
 }
 
-/// A window's neighbouring tabs when it temporarily leaves the desktop (e.g. minimized).
-public struct TabNeighbours: Equatable, Sendable {
-    public let left: UInt32?
-    public let right: UInt32?
-    public init(left: UInt32?, right: UInt32?) {
-        self.left = left
-        self.right = right
-    }
-}
-
 /// Where the DeskTabs floating tab bar sits inside the Liquid Glass parent window.
 public enum TabBarPosition: String, CaseIterable, Equatable, Sendable {
     case top, bottom, left, right
@@ -140,20 +130,8 @@ public struct TabStrip: Equatable, Sendable {
 
     public func index(of id: UInt32) -> Int? { items.firstIndex { $0.id == id } }
 
-    public func neighbours(of id: UInt32) -> TabNeighbours? {
-        guard let i = index(of: id) else { return nil }
-        return TabNeighbours(left: i > 0 ? items[i - 1].id : nil,
-                             right: i + 1 < items.count ? items[i + 1].id : nil)
-    }
-
-    public func returnIndex(_ neighbours: TabNeighbours) -> Int? {
-        if let left = neighbours.left, let i = index(of: left) { return i + 1 }
-        if let right = neighbours.right, let i = index(of: right) { return i }
-        return nil
-    }
-
     /// Inserts right after the active tab (or after the active split pair) when `index` is nil.
-    public mutating func insert(_ id: UInt32, at index: Int? = nil) {
+    public mutating func insert(_ id: UInt32, at index: Int? = nil, isPinned: Bool = false) {
         guard self.index(of: id) == nil else { return }
         let defaultAt: Int
         if let s = activeSplit, let ri = self.index(of: s.rightID) {
@@ -161,8 +139,9 @@ public struct TabStrip: Equatable, Sendable {
         } else {
             defaultAt = activeIndex.map { $0 + 1 } ?? items.count
         }
-        let minAt = pinnedCount
-        let at = min(max(index ?? defaultAt, minAt), items.count)
+        let pinned = pinnedCount
+        let at = isPinned ? min(max(index ?? pinned, 0), pinned) : min(max(index ?? defaultAt, pinned), items.count)
+        if isPinned { pinnedIDs.insert(id) }
         items.insert(TabItem(id: id), at: at)
         if let a = activeIndex {
             if at <= a { activeIndex = a + 1 }

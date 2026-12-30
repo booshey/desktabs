@@ -32,10 +32,7 @@ func runDeskTabsLayoutChecks() {
     checkEqual(strip.items.map(\.id), [30, 10, 20, 40], "move reorders strip")
     checkEqual(strip.activeID, 40, "activeID stays on 40 after moving another tab")
 
-    let neighbours = strip.neighbours(of: 10)
-    checkEqual(neighbours, TabNeighbours(left: 30, right: 20), "neighbours reports left and right tabs")
     check(strip.remove(id: 10), "remove succeeds")
-    checkEqual(strip.returnIndex(neighbours!), 1, "unminimized tab returns right of its left neighbour")
 
     // TabBarLayout.split: Liquid Glass parent frame with padded inner windows and floating tab strip
     let visible = CGRect(x: 0, y: 25, width: 1440, height: 875)
