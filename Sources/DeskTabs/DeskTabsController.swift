@@ -50,7 +50,6 @@ final class DeskTabsController {
     private struct Away {
         let window: AXUIElement
         let original: CGRect
-        let neighbours: TabNeighbours?
         /// The group it left, so it can go back to the same desktop.
         let group: GroupKey
         /// It was out of sight in a corner, where macOS may have counted it on a neighboring display.
@@ -66,6 +65,8 @@ final class DeskTabsController {
         var appIcon: NSImage?
     }
 
+    /// How long after an app starts its windows may still be old ones opening again.
+    private static let reopeningTime: TimeInterval = 30
     private static let unreadRetryDelays: [TimeInterval] = [0.5, 1, 2]
     /// How long a window may take to enter or leave full screen, when macOS lists it on no Space.
     private static let fullScreenTransition: TimeInterval = 2
@@ -76,6 +77,7 @@ final class DeskTabsController {
     private let feedback: Feedback
     private let watcher = WindowWatcher()
     private let desktops = DesktopStore()
+    private let tabMemory = TabMemoryStore()
     private let badgeMonitor = DockBadgeMonitor()
 
     private struct PendingAppLaunch {
@@ -201,6 +203,7 @@ final class DeskTabsController {
             lastSplitResizeApply = 0
             unsettled = []; userMoved = []; uncounted = []; fight = FightGuard()
             windowsChangedPending = false; unreadRetries = 0; lastUnread = []
+            tabMemory.flush()
             restoreAll()
             desktops.reset()
             keyTarget = false
@@ -1661,6 +1664,10 @@ final class DeskTabsController {
         let now = ProcessInfo.processInfo.systemUptime
         pendingAppLaunches.removeAll { $0.deadline < now }
 
+        let living = Set(members.keys).union(away.keys).union(listed.keys)
+        var placesOfApp: [pid_t: Set<DesktopPlace>] = [:]
+        for m in members.values { placesOfApp[Self.pid(of: m.window), default: []].insert(m.group.place) }
+
         var joining: [GroupKey: [(id: UInt32, frame: CGRect)]] = [:]
         var appendAtEnd: Set<UInt32> = []
         var splitWithLeft: [UInt32: UInt32] = [:]
@@ -1700,26 +1707,29 @@ final class DeskTabsController {
 
         for (key, list) in joining {
             var group = groups[key] ?? TabStrip()
-            if group.items.isEmpty {
-                for id in TabStrip.adopt(list) { group.insert(id, at: group.items.count) }
-            } else {
-                var previous: UInt32?
-                for j in list.sorted(by: { $0.frame.minX < $1.frame.minX }) {
-                    if appendAtEnd.contains(j.id) {
-                        group.insert(j.id, at: group.items.count)
-                        group.select(id: j.id)
-                        if let leftID = splitWithLeft[j.id], leftID != j.id, group.index(of: leftID) != nil {
-                            pendingSplitLeft[key] = nil
-                            _ = group.setSplit(left: leftID, right: j.id, ratio: SplitPair.defaultRatio)
-                            group.select(id: j.id)
-                        }
-                    } else {
-                        let at = (away[j.id]?.neighbours).flatMap(group.returnIndex)
-                            ?? previous.flatMap(group.index(of:)).map { $0 + 1 }
-                        group.insert(j.id, at: at)
+            let wasEmpty = group.items.isEmpty
+            let sorted = TabStrip.adopt(list)
+            let arrivals = sorted.filter { splitWithLeft[$0] == nil }.compactMap { id in
+                members[id].map { arrivingTab(id, $0, wasOpenHere: placesOfApp[Self.pid(of: $0.window)]?.contains(key.place) == true,
+                                              isRequested: appendAtEnd.contains(id)) }
+            }
+            var returned: Set<UInt32> = []
+            tabMemory.update(at: key.place) { returned = $0.claim(arrivals, living: living) }
+            tabMemory.memory(at: key.place).restore(returned, into: &group)
+            var previous: UInt32?
+            for id in sorted where !returned.contains(id) {
+                if appendAtEnd.contains(id) {
+                    group.insert(id, at: group.items.count)
+                    group.select(id: id)
+                    if let leftID = splitWithLeft[id], leftID != id, group.index(of: leftID) != nil {
+                        pendingSplitLeft[key] = nil
+                        _ = group.setSplit(left: leftID, right: id, ratio: SplitPair.defaultRatio)
+                        group.select(id: id)
                     }
-                    previous = j.id
+                } else {
+                    group.insert(id, at: wasEmpty ? group.items.count : previous.flatMap(group.index(of:)).map { $0 + 1 })
                 }
+                previous = id
             }
             for j in list { away[j.id] = nil }
             if let focused, list.contains(where: { $0.id == focused }) {
@@ -1752,6 +1762,37 @@ final class DeskTabsController {
         if afterWindowsChanged, !changed { syncLater(after: 0.3) }
         guard force || changed || showingNow != lastShowing else { return }
         apply(forcePlacement: force || showingNow != lastShowing)
+    }
+
+    /// `isRequested` windows were just asked for with `+` or the quick switcher, so only the very same window goes back.
+    private func arrivingTab(_ id: UInt32, _ m: Member, wasOpenHere: Bool, isRequested: Bool) -> ArrivingTab {
+        let record = tabRecord(id, m, isPinned: false)
+        let launched = NSRunningApplication(processIdentifier: Self.pid(of: m.window))?.launchDate
+        let justLaunched = launched.map { -$0.timeIntervalSinceNow < Self.reopeningTime } ?? false
+        return ArrivingTab(windowID: id, app: record.app, titleKey: record.titleKey,
+                           isAppReturning: !isRequested && (justLaunched || !wasOpenHere))
+    }
+
+    private func tabRecord(_ id: UInt32, _ m: Member, isPinned: Bool) -> TabRecord {
+        let meta = metadata(for: id, window: m.window, refresh: false)
+        return TabRecord(windowID: id, app: meta.bundleID ?? meta.bundlePath ?? meta.appName,
+                         titleKey: TabMemoryStore.titleKey(meta.title), isPinned: isPinned)
+    }
+
+    /// Notes every place's order and pins. A place's desktops count as one list, because after a restart all windows
+    /// join the first desktop.
+    private func rememberTabs() {
+        let now = Date.timeIntervalSinceReferenceDate
+        for place in Set(groups.keys.map(\.place)).union(tabMemory.places) {
+            var tabs: [TabRecord] = []
+            for desktop in desktops.list(at: place).items {
+                guard let group = groups[GroupKey(place: place, desktop: desktop.id)] else { continue }
+                tabs += group.items.compactMap { item in
+                    members[item.id].map { tabRecord(item.id, $0, isPinned: group.isPinned(item.id)) }
+                }
+            }
+            tabMemory.update(at: place) { $0.update(tabs, now: now) }
+        }
     }
 
     /// The window's full-screen state, or nil when it isn't in full screen or on its way in or out.
@@ -2156,6 +2197,7 @@ final class DeskTabsController {
         revealedBars = Set(result.values.filter { state in
             !state.isFullScreen && (state.hidesBar ? revealedBars.contains(state.display.id) : barAutoHides())
         }.map(\.display.id))
+        rememberTabs()
         onBarUpdate(result)
     }
 
@@ -2226,11 +2268,9 @@ final class DeskTabsController {
 
     private func leave(_ id: UInt32) {
         guard let m = members[id] else { return }
-        let neighbours = groups[m.group]?.neighbours(of: id)
         takeOut(id)
         guard !Self.isGone(m.window) else { return }
         away[id] = Away(window: m.window, original: m.original,
-                        neighbours: AppActions.isMinimized(m.window) ? neighbours : nil,
                         group: m.group, wasParked: isParked(m.group))
     }
 
